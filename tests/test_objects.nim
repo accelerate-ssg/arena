@@ -173,6 +173,49 @@ suite "Object - Iteration":
       keys.add(key)
     check keys == @["alpha", "beta"]
 
+suite "Object - Delete":
+  test "delete keeps the order of the remaining keys":
+    var arena = initArena()
+    let obj = arena.newObj()
+    arena.objSet(obj, "a", arena.newInt(1))
+    arena.objSet(obj, "b", arena.newInt(2))
+    arena.objSet(obj, "c", arena.newInt(3))
+    check arena.objDelete(obj, "b")
+    check arena.objLen(obj) == 2
+    check arena.objGet(obj, "b") == InvalidNodeId
+    var keys: seq[string]
+    for key in arena.objKeys(obj):
+      keys.add(key)
+    check keys == @["a", "c"]
+    check arena.getInt(arena.objGet(obj, "c")) == 3
+
+  test "delete of an absent key returns false":
+    var arena = initArena()
+    let obj = arena.newObj()
+    arena.objSet(obj, "a", arena.newInt(1))
+    check not arena.objDelete(obj, "missing")
+    check arena.objLen(obj) == 1
+
+  test "a deleted key can be set again":
+    var arena = initArena()
+    let obj = arena.newObj()
+    arena.objSet(obj, "a", arena.newInt(1))
+    arena.objSet(obj, "b", arena.newInt(2))
+    check arena.objDelete(obj, "a")
+    arena.objSet(obj, "a", arena.newInt(3))
+    var keys: seq[string]
+    for key in arena.objKeys(obj):
+      keys.add(key)
+    check keys == @["b", "a"]
+    check arena.getInt(arena.objGet(obj, "a")) == 3
+
+  test "delete the last key leaves an empty object":
+    var arena = initArena()
+    let obj = arena.newObj(initialCap = 1)
+    arena.objSet(obj, "only", arena.newInt(1))
+    check arena.objDelete(obj, "only")
+    check arena.objLen(obj) == 0
+
 suite "Object - Nested":
   test "object containing objects":
     var arena = initArena()

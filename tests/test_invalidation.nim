@@ -126,6 +126,51 @@ suite "Invalidation - Edge Writes":
     check PageB in stale
     check PageA notin stale
 
+suite "Invalidation - Deletes":
+  test "deleting a key invalidates its readers, shifted readers and iterators":
+    var arena = initArena()
+    let obj = arena.newObj()
+    arena.objSet(obj, "a", arena.newInt(1))
+    arena.objSet(obj, "b", arena.newInt(2))
+    arena.objSet(obj, "c", arena.newInt(3))
+
+    arena.pushConsumer(PageA)
+    discard arena.objGet(obj, "a")  # before the deleted key
+    arena.popConsumer()
+    arena.pushConsumer(PageB)
+    discard arena.objGet(obj, "b")  # the deleted key
+    arena.popConsumer()
+    arena.pushConsumer(PageC)
+    discard arena.objGet(obj, "c")  # moves down a slot
+    arena.popConsumer()
+    const Lister = 13'u32
+    arena.pushConsumer(Lister)
+    for k, v in objPairs(arena, obj): discard
+    arena.popConsumer()
+
+    arena.pushConsumer(Loader)
+    check arena.objDelete(obj, "b")
+    arena.popConsumer()
+
+    let stale = arena.invalidatedBy(Loader)
+    check PageA notin stale
+    check PageB in stale
+    check PageC in stale
+    check Lister in stale
+
+  test "deleting an absent key invalidates nothing":
+    var arena = initArena()
+    let obj = arena.newObj()
+    arena.objSet(obj, "a", arena.newInt(1))
+    arena.pushConsumer(PageA)
+    for k, v in objPairs(arena, obj): discard
+    arena.popConsumer()
+
+    arena.pushConsumer(Loader)
+    check not arena.objDelete(obj, "missing")
+    arena.popConsumer()
+    check arena.invalidatedBy(Loader).len == 0
+
 suite "Invalidation - Path Transitivity":
   test "rebinding a subtree invalidates deep readers via the traversed edge":
     var arena = initArena()

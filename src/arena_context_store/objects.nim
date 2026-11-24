@@ -107,6 +107,27 @@ proc objSet*(arena: var Arena, id: NodeId, key: string, val: NodeId) =
     node.entryCap = newCap
     arena.nodes[uint32(id)] = node
 
+proc objDelete*(arena: var Arena, id: NodeId, key: string): bool =
+  ## Remove a key, keeping the order of the rest. Returns false, and records
+  ## nothing, when the key is absent. The entries after it move down one
+  ## slot, so every slot from the removed one to the old end is written:
+  ## readers of the removed edge or of a shifted one invalidate, and so does
+  ## every iterator of the object.
+  var node = arena.nodes[uint32(id)]
+  node.expectKind(nkObject)
+  for i in 0'u32 ..< node.entryCount:
+    if keysMatch(arena, arena.entries[node.entryOffset + i], key):
+      for j in i ..< node.entryCount:
+        arena.recordAccess(akWrite, id, j)
+      for j in i ..< node.entryCount - 1:
+        arena.entries[node.entryOffset + j] = arena.entries[node.entryOffset + j + 1]
+      arena.entries[node.entryOffset + node.entryCount - 1] =
+        Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId)
+      node.entryCount -= 1
+      arena.nodes[uint32(id)] = node
+      return true
+  false
+
 proc objHas*(arena: Arena, id: NodeId, key: string): bool =
   ## Presence depends on the key set — adding or removing the key changes
   ## the answer — so this is an iterate regardless of hit or miss.
