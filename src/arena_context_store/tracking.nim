@@ -13,6 +13,7 @@
 ## immutable Arena: read procs never need var access. Setting Arena.tracking
 ## to nil disables tracking entirely.
 
+import std/tables
 import types
 
 # --- Consumer management ---
@@ -51,11 +52,38 @@ proc recordAccess*(arena: Arena, kind: AccessKind, nodeId: NodeId,
       consumerId: arena.tracking.consumerStack[^1],
     ))
 
+# --- Clearing ---
+
+proc settle*(arena: Arena) =
+  ## Drop the records of every consumer cleared since the last time, in one
+  ## pass over the log. Whatever reads the log calls this first.
+  let log = arena.tracking
+  if log == nil or log.cleared.len == 0:
+    return
+  var
+    kept = 0
+    consumer = InvalidConsumerId
+    gone = log.cleared.getOrDefault(InvalidConsumerId, 0)
+  for i in 0 ..< log.accesses.len:
+    let id = log.accesses[i].consumerId
+    # A consumer's records mostly follow each other.
+    if id != consumer:
+      consumer = id
+      gone = log.cleared.getOrDefault(id, 0)
+    if i >= gone:
+      if kept != i:
+        log.accesses[kept] = log.accesses[i]
+      inc kept
+  log.accesses.setLen(kept)
+  log.cleared.clear()
+  log.settledLen = kept
+
 # --- Query ---
 
 proc accesses*(arena: Arena): seq[AccessRecord] =
   ## The raw access log. Empty if tracking is disabled.
   if arena.tracking != nil:
+    arena.settle()
     arena.tracking.accesses
   else:
     @[]
@@ -65,6 +93,7 @@ proc accessSet(arena: Arena, consumerId: uint32, kind: AccessKind): seq[NodeId] 
   ## Iterates the log in place — the `accesses` proc would copy it.
   if arena.tracking == nil:
     return
+  arena.settle()
   for rec in arena.tracking.accesses:
     if rec.consumerId == consumerId and rec.kind == kind:
       var found = false
@@ -92,24 +121,24 @@ proc clearTracking*(arena: Arena) =
   ## Remove all access records.
   if arena.tracking != nil:
     arena.tracking.accesses.setLen(0)
+    arena.tracking.cleared.clear()
+    arena.tracking.settledLen = 0
 
 proc clearTracking*(arena: Arena, consumerId: uint32) =
   ## Remove access records for a specific consumer.
   ##
-  ## Single-pass compaction: `seq.delete` shifts the whole tail per
-  ## removed record, which turned this into an accidental quadratic —
-  ## called once per content file against an access log that grows with
-  ## every load, it dominated large builds (98% of load-phase samples on
-  ## a 3,200-file site).
-  if arena.tracking == nil:
+  ## Only notes where they end. A build clears every page before rendering
+  ## it, against a log that grows with every page, so a scan here is
+  ## quadratic: it took 40% of the build of an 1,800-page site. `settle`
+  ## removes the records of all cleared consumers at once.
+  let log = arena.tracking
+  if log == nil or log.accesses.len == 0:
     return
-  var j = 0
-  for i in 0 ..< arena.tracking.accesses.len:
-    if arena.tracking.accesses[i].consumerId != consumerId:
-      if j != i:
-        arena.tracking.accesses[j] = move arena.tracking.accesses[i]
-      j.inc
-  arena.tracking.accesses.setLen(j)
+  log.cleared[consumerId] = log.accesses.len
+  # Nothing may read the log for a long time, so it is also settled whenever
+  # it has doubled, which keeps the cost per record constant.
+  if log.accesses.len > 2 * log.settledLen + 4096:
+    arena.settle()
 
 proc retireSubtree*(arena: Arena, id: NodeId) =
   ## Record a write on every node of a subtree that is being replaced

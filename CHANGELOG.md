@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `clearTracking(consumerId)` no longer scans the access log. It notes where
+  the consumer's records end, and the next query or save removes the records
+  of every cleared consumer in one pass. Clearing each page before rendering
+  it made a build quadratic in its number of pages: on an 1,800-page site it
+  took 40% of the time.
+- `arena.tracking.accesses`, the raw field, can therefore hold records of
+  consumers that have been cleared. `accesses(arena)` and the other queries
+  leave them out, as before. To empty the log, call `clearTracking(arena)`
+  rather than shortening the field.
+
 ## [0.1.2] - 2026-11-24
 
 ### Added

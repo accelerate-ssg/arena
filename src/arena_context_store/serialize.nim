@@ -14,6 +14,7 @@
 
 import std/streams
 import types
+import tracking
 
 const ArenaCacheVersion* = 1'u32
 const ArenaCacheMagic = 0x41435458'u32  # "ACTX"
@@ -86,6 +87,7 @@ proc saveArena*(arena: Arena, s: Stream) =
   if arena.tracking == nil:
     s.write(0'u32)
   else:
+    arena.settle()
     s.write(uint32(arena.tracking.accesses.len))
     for rec in arena.tracking.accesses:
       s.write(uint8(rec.kind))

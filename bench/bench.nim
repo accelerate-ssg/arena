@@ -260,7 +260,7 @@ block:
     deepGets()
 
   bench "consumer pushed, every access recorded", 6_000_000:
-    arena.tracking.accesses.setLen(0)
+    arena.clearTracking()
     arena.pushConsumer(1)
     deepGets()
     arena.popConsumer()
@@ -292,6 +292,30 @@ block:
   bench "invalidatedBy over the full log", 10:
     for i in 0 ..< 10:
       sink += arena.invalidatedBy(9999'u32).len
+
+# ═══ Clearing consumers ══════════════════════════════════════════════
+
+heading "Build of 5000 pages: clear, then 100 reads each"
+
+block:
+  var (arena, root) = arenaFrom(doc1k)
+  let posts = arena.objGet(root, "posts")
+
+  template build() =
+    for c in 0'u32 ..< 5000:
+      arena.clearTracking(c)
+      arena.pushConsumer(c)
+      let post = arena.arrGet(posts, int(c) mod 1000)
+      for i in 0 ..< 100:
+        discard arena.objGet(post, "title")
+      arena.popConsumer()
+    sink += arena.invalidatedBy(9999'u32).len
+
+  arena.clearTracking()
+  bench "first build", 5000:
+    build()
+  bench "rebuild, every page has records", 5000:
+    build()
 
 # ═══ Facade boundary ═════════════════════════════════════════════════
 

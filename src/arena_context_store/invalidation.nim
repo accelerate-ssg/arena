@@ -49,6 +49,7 @@ proc invalidatedBy*(arena: Arena, writes: openArray[AccessRecord]): HashSet[uint
   if edgeWrites.len == 0:
     return
 
+  arena.settle()
   for rec in arena.tracking.accesses:
     case rec.kind
     of akRead:
@@ -66,6 +67,7 @@ proc invalidatedBy*(arena: Arena, writerId: uint32): HashSet[uint32] =
   if arena.tracking == nil:
     return
   var writes: seq[AccessRecord] = @[]
+  arena.settle()
   for rec in arena.tracking.accesses:
     if rec.consumerId == writerId and rec.kind == akWrite:
       writes.add(rec)
