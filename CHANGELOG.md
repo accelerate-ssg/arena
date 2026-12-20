@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   consumers that have been cleared. `accesses(arena)` and the other queries
   leave them out, as before. To empty the log, call `clearTracking(arena)`
   rather than shortening the field.
+- `saveArena` writes each buffer as one block of memory instead of field by
+  field, and `loadArena` reads it the same way. The file depends on the memory
+  layout of the program that wrote it. The header describes that layout, and a
+  program with another one rejects the file with `ArenaCacheError`.
+  `ArenaCacheVersion` is 2, so caches from earlier versions are rejected too.
 
 ## [0.1.2] - 2026-11-24
 

@@ -94,3 +94,23 @@ suite "Serialize - Round trip":
     var arena = initArena()
     let back = roundTrip(arena)
     check back.nodeCount == 0
+
+  test "a file cut short is rejected, wherever the cut is":
+    var arena = initArena()
+    let root = arena.fromJson(%*{"posts": [{"title": "One", "n": 1, "f": 1.5}]})
+    arena.pushConsumer(1)
+    discard arena.toJson(root)
+    arena.popConsumer()
+    var s = newStringStream()
+    arena.saveArena(s)
+    for len in countup(8, s.data.len - 1, 3):
+      expect CatchableError:
+        discard loadArena(newStringStream(s.data[0 ..< len]))
+
+  test "a file with another memory layout is rejected":
+    var s = newStringStream()
+    initArena().saveArena(s)
+    s.data[8] = char(uint8(s.data[8]) + 1)
+    s.setPosition(0)
+    expect ArenaCacheError:
+      discard loadArena(s)
