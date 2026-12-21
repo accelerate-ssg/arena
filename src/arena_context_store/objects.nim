@@ -21,6 +21,16 @@
 ## even if deletes shrink it below the threshold again: whether a lookup uses
 ## the index is decided by `indexOffset != 0` alone, never by the entry count.
 
+when defined(clang) and defined(arm64):
+  # clang's machine outliner, on by default for arm64, replaces instruction
+  # sequences that several procs of this module share with calls to one
+  # outlined copy. objSet's two overloads and objSetNew are built from one
+  # template, so it found plenty, and the calls landed in objSet's hot path:
+  # a rebind went from 12.4 to 13.3 ns. Without outlining in this module it
+  # takes 10.5, and an append 73 instead of 79 (83 outlined). The rest of
+  # the library and of the program is compiled as before.
+  {.localPassC: "-mno-outline".}
+
 import types
 import compat
 import string_heap
@@ -222,7 +232,8 @@ proc unindex(arena: var Arena, off, slot, removed: uint32) =
 # these bodies: templates read the properties of small objects through
 # objGet, and a Node copied to memory, an extra call or a block that also
 # appears in another proc (which the C compiler may then turn into a shared
-# call) costs every one of those reads.
+# call) costs every one of those reads. On arm64 with clang the outliner
+# that does this is off for this module (see the top of the file).
 
 proc indexedGet(arena: Arena, id: NodeId, off, entryOffset: uint32,
                 key: string): NodeId {.noinline.} =
