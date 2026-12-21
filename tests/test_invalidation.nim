@@ -1,4 +1,4 @@
-import std/[unittest, sets, json, tables]
+import std/[unittest, sets, json, tables, random]
 import arena_context_store/types
 import arena_context_store/nodes
 import arena_context_store/arrays
@@ -256,3 +256,162 @@ suite "Invalidation - Dev Server Flow":
     arena.pushConsumer(PageA)
     check arena.getStr(arena[arena[root, "site"], "title"]) == "Renamed"
     arena.popConsumer()
+
+# --- Several writers in one pass ---
+
+proc unionOf(arena: Arena, writers: HashSet[uint32]): HashSet[uint32] =
+  ## The reference: one single-writer query per writer.
+  for w in writers:
+    result.incl(arena.invalidatedBy(w))
+
+proc buildLog(seed: int, consumers, writers: int, actions: int): Arena =
+  ## A random tree and a random access log over it. Consumers 100.. read,
+  ## iterate and miss; writers 1.. write, and also read what is there, which
+  ## includes what other writers wrote.
+  var rng = initRand(seed)
+  var arena = initArena()
+  var objs: seq[NodeId] = @[]
+  var arrs: seq[NodeId] = @[]
+  var scalars: seq[NodeId] = @[]
+  for i in 0 ..< 8:
+    let o = arena.newObj()
+    for k in 0 ..< 6:
+      let v = arena.newInt(k)
+      arena.objSet(o, "k" & $k, v)
+      scalars.add(v)
+    objs.add(o)
+  for i in 0 ..< 4:
+    let a = arena.newArr()
+    for k in 0 ..< 5:
+      let v = arena.newInt(k)
+      arena.arrPush(a, v)
+      scalars.add(v)
+    arrs.add(a)
+
+  proc readSome(arena: var Arena, rng: var Rand, objs, arrs, scalars: seq[NodeId]) =
+    case rng.rand(5)
+    of 0: discard arena.getInt(scalars[rng.rand(scalars.high)])
+    of 1: discard arena.objGet(objs[rng.rand(objs.high)], "k" & $rng.rand(8))
+    of 2:
+      for k, v in objPairs(arena, objs[rng.rand(objs.high)]): discard
+    of 3: discard arena.arrGetOrMiss(arrs[rng.rand(arrs.high)], rng.rand(6))
+    of 4: discard arena.arrLen(arrs[rng.rand(arrs.high)])
+    else: discard arena.objHas(objs[rng.rand(objs.high)], "k" & $rng.rand(8))
+
+  for step in 0 ..< actions:
+    if rng.rand(2) == 0:
+      let w = uint32(1 + rng.rand(writers - 1))
+      arena.pushConsumer(w)
+      case rng.rand(6)
+      of 0: arena.setInt(scalars[rng.rand(scalars.high)], rng.rand(100))
+      of 1:
+        let v = arena.newInt(rng.rand(100))
+        arena.objSet(objs[rng.rand(objs.high)], "k" & $rng.rand(8), v)
+      of 2:
+        let v = arena.newInt(rng.rand(100))
+        arena.arrPush(arrs[rng.rand(arrs.high)], v)
+      of 3:
+        let v = arena.newInt(rng.rand(100))
+        arena.arrSet(arrs[rng.rand(arrs.high)], 0, v)
+      of 4:
+        discard arena.objDelete(objs[rng.rand(objs.high)], "k" & $rng.rand(8))
+      of 5:
+        arena.retireSubtree(objs[rng.rand(objs.high)])
+      else:
+        readSome(arena, rng, objs, arrs, scalars)
+      arena.popConsumer()
+    else:
+      let c = uint32(100 + rng.rand(consumers - 1))
+      arena.pushConsumer(c)
+      readSome(arena, rng, objs, arrs, scalars)
+      arena.popConsumer()
+  arena
+
+suite "Invalidation - Several Writers":
+  test "equals the union of the single-writer queries on generated logs":
+    var nonEmpty = 0
+    for seed in 1 .. 60:
+      var arena = buildLog(seed, consumers = 30, writers = 6, actions = 400)
+      var rng = initRand(seed * 7919)
+      # A lazily cleared consumer and writer, not yet settled.
+      arena.clearTracking(uint32(100 + rng.rand(29)))
+      arena.clearTracking(uint32(1 + rng.rand(4)))
+      for trial in 0 ..< 8:
+        var writers = initHashSet[uint32]()
+        for i in 0 ..< rng.rand(1 .. 5):
+          writers.incl(uint32(1 + rng.rand(5)))
+        if rng.rand(3) == 0:
+          writers.incl(uint32(100 + rng.rand(29)))  # a reader as "writer"
+        let got = arena.invalidatedBy(writers)
+        check got == arena.unionOf(writers)
+        if got.len > 0: inc nonEmpty
+    check nonEmpty > 100
+
+  test "a writer that read another writer's write is reported":
+    var arena = initArena()
+    let n = arena.newInt(1)
+    arena.pushConsumer(1)
+    discard arena.getInt(n)
+    arena.popConsumer()
+    arena.pushConsumer(2)
+    arena.setInt(n, 2)
+    arena.popConsumer()
+    check arena.invalidatedBy([1'u32, 2].toHashSet) == [1'u32].toHashSet
+
+  test "a writer that only read its own write is not reported":
+    var arena = initArena()
+    let n = arena.newInt(1)
+    arena.pushConsumer(1)
+    arena.setInt(n, 2)
+    discard arena.getInt(n)
+    arena.popConsumer()
+    arena.pushConsumer(2)
+    discard arena.newInt(5)
+    arena.popConsumer()
+    check arena.invalidatedBy([1'u32, 2].toHashSet).len == 0
+
+  test "two writers on one node invalidate both when both read it":
+    var arena = initArena()
+    let n = arena.newInt(1)
+    for w in [1'u32, 2]:
+      arena.pushConsumer(w)
+      arena.setInt(n, int(w))
+      discard arena.getInt(n)
+      arena.popConsumer()
+    arena.pushConsumer(PageA)
+    discard arena.getInt(n)
+    arena.popConsumer()
+    check arena.invalidatedBy([1'u32, 2].toHashSet) ==
+      [1'u32, 2, PageA].toHashSet
+
+  test "edge writes by two writers reach iterators, each writer included":
+    var arena = initArena()
+    let obj = arena.newObj()
+    for w in [1'u32, 2]:
+      arena.pushConsumer(w)
+      arena.objSet(obj, "k" & $w, arena.newInt(int(w)))
+      for k, v in objPairs(arena, obj): discard
+      arena.popConsumer()
+    check arena.invalidatedBy([1'u32, 2].toHashSet) == [1'u32, 2].toHashSet
+    check arena.invalidatedBy([1'u32].toHashSet) == [2'u32].toHashSet
+
+  test "empty set, unknown ids and no tracking":
+    var arena = buildLog(3, consumers = 10, writers = 4, actions = 200)
+    check arena.invalidatedBy(initHashSet[uint32]()).len == 0
+    check arena.invalidatedBy([9999'u32, 12345].toHashSet).len == 0
+    check arena.invalidatedBy([9999'u32, 1].toHashSet) ==
+      arena.invalidatedBy(1'u32)
+    arena.tracking = nil
+    check arena.invalidatedBy([1'u32, 2].toHashSet).len == 0
+
+  test "a cleared writer contributes nothing":
+    var arena = initArena()
+    let n = arena.newInt(1)
+    arena.pushConsumer(PageA)
+    discard arena.getInt(n)
+    arena.popConsumer()
+    arena.pushConsumer(Loader)
+    arena.setInt(n, 2)
+    arena.popConsumer()
+    arena.clearTracking(Loader)
+    check arena.invalidatedBy([Loader].toHashSet).len == 0
