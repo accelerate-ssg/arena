@@ -114,3 +114,62 @@ suite "Serialize - Round trip":
     s.setPosition(0)
     expect ArenaCacheError:
       discard loadArena(s)
+
+suite "Serialize - Key index":
+  test "the cache version is 3":
+    check ArenaCacheVersion == 3'u32
+
+  test "a version 2 stream is rejected":
+    var s = newStringStream()
+    s.write(0x41435458'u32)
+    s.write(2'u32)
+    s.write(0'u32)
+    s.setPosition(0)
+    expect ArenaCacheError:
+      discard loadArena(s)
+
+  test "indexed objects work straight after loading, and keep working":
+    var arena = initArena()
+    let wide = arena.newObj(initialCap = 2)
+    let other = arena.newObj(initialCap = 2)
+    var keys, others: seq[string]
+    for i in 0 ..< 1000:
+      keys.add("content/" & $i & ".md")
+      arena.objSet(wide, keys[^1], arena.newInt(int64(i)))
+    for i in 0 ..< 3 * KeyIndexThreshold:
+      others.add("o" & $i)
+      arena.objSet(other, others[^1], arena.newInt(int64(i)))
+    check arena.nodes[uint32(wide)].indexOffset != 0
+    check arena.nodes[uint32(other)].indexOffset != 0
+
+    var back = roundTrip(arena)
+    check back.keyIndex == arena.keyIndex
+    for i, key in keys:
+      check back.getInt(back.objGet(wide, key)) == int64(i)
+      check back.objHas(wide, key)
+    check back.objGet(wide, "content/1000.md") == InvalidNodeId
+
+    # Inserts that grow the tables past their loaded size, and deletes.
+    for i in 1000 ..< 5000:
+      keys.add("content/" & $i & ".md")
+      back.objSet(wide, keys[^1], back.newInt(int64(i)))
+    for i in 0 ..< 100:
+      others.add("p" & $i)
+      back.objSet(other, others[^1], back.newInt(int64(i)))
+    for victim in [keys[0], keys[2500], keys[^1]]:
+      check back.objDelete(wide, victim)
+      check back.objGet(wide, victim) == InvalidNodeId
+      keys.delete(keys.find(victim))
+    var got: seq[string]
+    for key in back.objKeys(wide):
+      got.add(key)
+    check got == keys
+    for i, key in keys:
+      check back.objGet(wide, key) == back.objGetVal(wide, i)
+    for i, key in others:
+      check back.objGet(other, key) == back.objGetVal(other, i)
+
+    # And the grown arena round trips again.
+    var again = roundTrip(back)
+    for i, key in keys:
+      check again.objGet(wide, key) == again.objGetVal(wide, i)

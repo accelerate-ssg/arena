@@ -17,7 +17,10 @@ import std/[streams, typetraits]
 import types
 import tracking
 
-const ArenaCacheVersion* = 2'u32
+const ArenaCacheVersion* = 3'u32
+  ## Bump it when what a block means changes, including objects.keyHash,
+  ## which the persisted key index depends on.
+  ## 3: adds the key index of wide objects (Arena.keyIndex).
 const ArenaCacheMagic = 0x41435458'u32  # "ACTX"
 
 type
@@ -26,6 +29,7 @@ type
 
 const layout = [uint32(sizeof(Node)), uint32(offsetOf(Node, intVal)),
   uint32(offsetOf(Node, strOffset)), uint32(offsetOf(Node, entryOffset)),
+  uint32(offsetOf(Node, indexOffset)),
   uint32(sizeof(Entry)), uint32(sizeof(FreeRegion)), uint32(sizeof(Origin)),
   uint32(sizeof(AccessRecord)), uint32(offsetOf(AccessRecord, nodeId))]
   ## What has to be the same in the program that reads the blocks.
@@ -56,6 +60,7 @@ proc saveArena*(arena: Arena, s: Stream) =
   s.writeBlock(arena.stringFreeList)
   s.writeBlock(arena.entries)
   s.writeBlock(arena.children)
+  s.writeBlock(arena.keyIndex)
 
   s.write(uint32(arena.sources.len))
   for source in arena.sources:
@@ -108,6 +113,7 @@ proc loadArena*(s: Stream): Arena =
   s.readBlock(result.stringFreeList)
   s.readBlock(result.entries)
   s.readBlock(result.children)
+  s.readBlock(result.keyIndex)
 
   let sourceCount = int(s.readUint32())
   for i in 0 ..< sourceCount:
