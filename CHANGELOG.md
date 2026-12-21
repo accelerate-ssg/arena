@@ -44,6 +44,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `JsonNode` tree in between: about 30% faster. A container's node is now
   created when it closes, so its children have lower ids than it does.
 - `recordAccess` is inlined into the procs that call it.
+- `copySubtree` copies strings and keys from one string heap straight into
+  the other and appends each key without searching for it: about half the
+  time on a 10,000-node tree.
+- `loadJson` keeps the keys of open objects in one scratch buffer and builds
+  objects of up to `KeyIndexThreshold` distinct keys without the duplicate
+  search: about 12% faster on the same tree.
+- `newObj`, `newArr` and `arrPush` reserve and grow their slots in one step,
+  and `allocString` writes each new region once. Building through `fromJson`
+  is about 25% faster, and `arrPush` on a growing array about 40%.
+- With clang on arm64, `objects.nim` is compiled with `-mno-outline`. The
+  machine outliner shared code between the `objSet` variants through calls
+  that landed in their hot path. No other module or compiler is affected.
 
 ### Added
 
@@ -70,6 +82,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `keyHash(key)`, the 32-bit hash the key index uses (FNV-1a with a final
   mix). It is written into the cache, so it is the same in every build;
   changing it requires a new `ArenaCacheVersion`.
+- `newStr`, `objSet` and `allocString` overloads that take `openArray[char]`,
+  so a string or key can be created from a slice of a buffer without a
+  temporary `string`. The slice may lie in the arena's own string heap.
+- `objSetNew(obj, key, val)` appends a key known to be absent without
+  searching for it. It writes the same record, growth and key index as
+  `objSet` does for a new key. Giving it a key the object already holds
+  leaves the key in twice; builds without `-d:release` or `-d:danger` check
+  and raise `AssertionDefect`.
+- `reserve(arena, nodes, strings, entries, children)` makes room in the
+  buffers ahead of time, each amount in addition to what the arena holds.
+- `resetArena(arena)` empties an arena for reuse and keeps the memory of its
+  buffers, its loaders and whether tracking is on. Every id handed out
+  before is invalid afterwards.
 
 ### Fixed
 
