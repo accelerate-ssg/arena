@@ -113,12 +113,34 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
     eat(p, tkCurlyRi)
     let count = s.values.len - first
     result = arena.newObj(initialCap = count)
-    # objSet keeps a repeated key at its first position with its last value,
-    # as parseJson's table does.
+    template keyStart(i: int): int = s.keyStarts[firstKey + i]
+    template keyEnd(i: int): int =
+      (if i + 1 < count: s.keyStarts[firstKey + i + 1] else: s.keyText.len)
+    # A small object whose keys are all distinct, which is nearly every one,
+    # is built with objSetNew, which writes what objSet would for a new key
+    # without searching the entries. Otherwise objSet keeps a repeated key at
+    # its first position with its last value, as parseJson's table does, and
+    # rebinding it writes that edge again. Wider objects go through objSet
+    # too: its index makes the search cheap, while this check would not be.
+    var allNew = count <= KeyIndexThreshold
+    if allNew:
+      block search:
+        for i in 1 ..< count:
+          let a = keyStart(i)
+          let len = keyEnd(i) - a
+          for j in 0 ..< i:
+            let b = keyStart(j)
+            if keyEnd(j) - b == len and
+                (len == 0 or equalMem(addr s.keyText[a], addr s.keyText[b], len)):
+              allNew = false
+              break search
+    template key(i: int): untyped =
+      s.keyText.toOpenArray(keyStart(i), keyEnd(i) - 1)
     for i in 0 ..< count:
-      let a = s.keyStarts[firstKey + i]
-      let b = if i + 1 < count: s.keyStarts[firstKey + i + 1] else: s.keyText.len
-      arena.objSet(result, s.keyText.toOpenArray(a, b - 1), s.values[first + i])
+      if allNew:
+        arena.objSetNew(result, key(i), s.values[first + i])
+      else:
+        arena.objSet(result, key(i), s.values[first + i])
     s.values.setLen(first)
     s.keyStarts.setLen(firstKey)
     s.keyText.setLen(firstText)
