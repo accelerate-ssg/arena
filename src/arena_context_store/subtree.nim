@@ -65,7 +65,8 @@ proc copyNode(dst: var Arena, src: Arena, id: NodeId): NodeId =
   ## nodes and records as building the tree by hand.
   ##
   ## String values and keys go from the heap of `src` straight into that of
-  ## `dst`.
+  ## `dst`. The keys of an object are distinct, so they are appended with
+  ## `objSetNew`, which records and indexes what `objSet` would.
   if id == InvalidNodeId:
     # An unset slot in a container stays unset.
     return InvalidNodeId
@@ -92,7 +93,7 @@ proc copyNode(dst: var Arena, src: Arena, id: NodeId): NodeId =
     for i in 0'u32 ..< n.entryCount:
       let entry = src.entries[n.entryOffset + i]
       let child = dst.copyNode(src, entry.valueNode)
-      dst.objSet(obj, src.heapChars(entry.keyOffset, entry.keyLen), child)
+      dst.objSetNew(obj, src.heapChars(entry.keyOffset, entry.keyLen), child)
     obj
 
 proc copySubtree*(dst: var Arena, src: Arena, id: NodeId): NodeId =

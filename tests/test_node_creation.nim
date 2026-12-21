@@ -154,3 +154,92 @@ suite "Node creation - slice overloads":
       arena.objSet(other, arena.heapSlice(keyEntry.keyOffset, keyEntry.keyLen), v)
     check arena.objLen(other) == 1
     check arena.getInt(arena.objGet(other, "the first key")) == 39
+
+proc buildWide(width, initialCap: int, useNew, withDelete: bool): Arena =
+  ## An object of `width` keys appended with objSet or objSetNew, under a
+  ## pushed origin and consumer, then every key looked up.
+  result = initArena()
+  result.pushOrigin(result.registerOrigin(sfJson, "a.json"))
+  result.pushConsumer(5)
+  discard result.newStr("before")
+  let obj = result.newObj(initialCap = initialCap)
+  var keys: seq[string]
+  for i in 0 ..< width:
+    keys.add(if i == 5: "" else: "key-" & $i)
+  for i, key in keys:
+    let v = if i mod 3 == 0: result.newStr("v" & $i) else: result.newInt(i)
+    if useNew: result.objSetNew(obj, key, v) else: result.objSet(obj, key, v)
+    if withDelete and i == width div 2:
+      # An object that had a key taken out, with or without an index.
+      check result.objDelete(obj, keys[1])
+  for key in keys:
+    discard result.objGet(obj, key)
+  let later = result.newInt(-1)
+  result.objSet(obj, "key-2", later)
+  result.popConsumer()
+  result.popOrigin()
+
+suite "Node creation - objSetNew":
+  test "is objSet on a new key: same entries, growth, index and records":
+    var cases = 0
+    for width in [1, 7, 8, 9, 16, 17, 18, 32, 33, 34, 64, 65, 66, 100]:
+      for initialCap in [0, 1, 8, 16, 17, 200]:
+        for withDelete in [false, true]:
+          if withDelete and width < 3:
+            continue
+          let viaSet = buildWide(width, initialCap, useNew = false, withDelete)
+          let viaNew = buildWide(width, initialCap, useNew = true, withDelete)
+          check viaNew.accesses == viaSet.accesses
+          check viaNew.keyIndex == viaSet.keyIndex
+          check viaNew.entries == viaSet.entries
+          check saveBytes(viaNew) == saveBytes(viaSet)
+          if width - ord(withDelete) > KeyIndexThreshold:
+            check viaNew.keyIndex.len > 1
+          inc cases
+    check cases == 162
+
+  test "a slice key, and a key from the arena's own heap":
+    var arena = initArena()
+    let obj = arena.newObj(initialCap = 0)
+    let text = "alpha-beta"
+    let a = arena.newInt(1)
+    arena.objSetNew(obj, text.toOpenArray(0, 4), a)
+    let e = arena.entries[arena.nodes[uint32(obj)].entryOffset]
+    let other = arena.newObj(initialCap = 0)
+    for i in 0 ..< 30:
+      let v = arena.newInt(i)
+      if i == 0:
+        arena.objSetNew(other, arena.heapSlice(e.keyOffset, e.keyLen), v)
+      else:
+        arena.objSetNew(other, "k" & $i, v)
+    check arena.objGet(obj, "alpha") == a
+    check arena.getInt(arena.objGet(other, "alpha")) == 0
+    check arena.getInt(arena.objGet(other, "k29")) == 29
+    check arena.objLen(other) == 30
+
+  test "a node that is not an object raises":
+    var arena = initArena()
+    let n = arena.newInt(1)
+    let v = arena.newInt(2)
+    expect ValueError:
+      arena.objSetNew(n, "k", v)
+
+  when not defined(release) and not defined(danger):
+    test "a key the object holds fails the check of debug builds":
+      var arena = initArena()
+      let small = arena.newObj()
+      let wide = arena.newObj()
+      for i in 0 ..< 20:
+        let v = arena.newInt(i)
+        arena.objSet(wide, "k" & $i, v)
+      let v = arena.newInt(0)
+      arena.objSet(small, "k", v)
+      arena.pushConsumer(1)
+      expect AssertionDefect:
+        arena.objSetNew(small, "k", v)
+      expect AssertionDefect:
+        arena.objSetNew(wide, "k7", v)
+      arena.popConsumer()
+      check arena.accesses.len == 0
+      check arena.objLen(small) == 1
+      check arena.objLen(wide) == 20

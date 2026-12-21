@@ -257,6 +257,16 @@ proc indexAppended(arena: var Arena, id: NodeId, h, slot: uint32) {.noinline.} =
     arena.keyIndex[node.indexOffset + 1 + 2 * slot] = h
     arena.keyIndex[node.indexOffset + 2 + 2 * slot] = node.entryCount
 
+proc emptySlot(arena: Arena, off: uint32, key: openArray[char]): Probe {.noinline.} =
+  ## The hash of a key that is not in the index at `off`, and the slot
+  ## `probe` would report for it: the first empty one from its home slot.
+  let h = keyHash(key)
+  let mask = arena.keyIndex[off]
+  var s = h and mask
+  while arena.keyIndex[off + 2 + 2 * s] != 0:
+    s = (s + 1) and mask
+  Probe(hash: h, slot: s, entry: NotFound)
+
 template appendEntry(arena, id, node, key, val, h, slot: untyped) =
   ## Append `key` to the object `id`, whose record `node` holds and which has
   ## no such key yet; `h` and `slot` are where the key goes in its index, if
@@ -338,6 +348,37 @@ proc objSet*(arena: var Arena, id: NodeId, key: openArray[char], val: NodeId) =
   ## or string in it): `allocString` copies such bytes out before the heap
   ## grows, so there is no precondition on the caller.
   objSetBody(arena, id, key, val)
+
+proc hasKeyUnrecorded(arena: Arena, node: Node, key: openArray[char]): bool =
+  ## Whether the object holds `key`, recording nothing.
+  if node.indexOffset != 0:
+    return arena.probe(node.indexOffset, node.entryOffset, key).entry != NotFound
+  for j in 0'u32 ..< node.entryCount:
+    if keysMatch(arena, arena.entries[node.entryOffset + j], key):
+      return true
+  false
+
+proc objSetNew*(arena: var Arena, id: NodeId, key: openArray[char], val: NodeId) =
+  ## Append the pair `key`, `val` to an object that is known not to hold
+  ## `key` yet, without searching for it. For such a key the result is
+  ## exactly `objSet`'s: the same `(akWrite, id, entryCount)` record, the
+  ## same growth of the entry block, and the key index built or updated the
+  ## same way once the object is wider than KeyIndexThreshold.
+  ##
+  ## Precondition: `key` is not in the object. Breaking it leaves the object
+  ## with the key twice, which no other proc expects; builds without
+  ## `-d:release` or `-d:danger` check it and raise AssertionDefect. `key`
+  ## may lie in this arena's own string heap, as for `objSet`.
+  var node = arena.nodes[uint32(id)]
+  node.expectKind(nkObject)
+  when compileOption("assertions") and not defined(release) and not defined(danger):
+    doAssert not arena.hasKeyUnrecorded(node, key),
+      "objSetNew: the object already holds the key"
+  var h, slot: uint32
+  if unlikely(node.indexOffset != 0):
+    let p = arena.emptySlot(node.indexOffset, key)
+    (h, slot) = (p.hash, p.slot)
+  appendEntry(arena, id, node, key, val, h, slot)
 
 proc objDelete*(arena: var Arena, id: NodeId, key: string): bool =
   ## Remove a key, keeping the order of the rest. Returns false, and records
