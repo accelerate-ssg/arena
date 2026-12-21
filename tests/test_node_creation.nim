@@ -1,4 +1,4 @@
-import std/[unittest, streams, strutils]
+import std/[unittest, streams, strutils, tables, json]
 import arena_context_store
 
 proc canonicalNode(n: Node): Node =
@@ -292,3 +292,141 @@ suite "Node creation - container slots":
     check arena.arrGet(f, 0) == ids[0]
     check arena.nodes[uint32(e)].entryCap == 8
     check arena.nodes[uint32(f)].childCap == 4
+
+proc treeA(arena: var Arena) =
+  ## A tree that leaves something in every buffer: sources and origins, a
+  ## free list, an indexed object with a deleted key, access records, an
+  ## unbalanced consumer stack.
+  let origin = arena.registerOrigin(sfYaml, "a.yaml")
+  arena.pushOrigin(origin)
+  arena.pushConsumer(1)
+  let root = arena.newObj(initialCap = 1)
+  for i in 0 ..< 30:
+    let v = arena.newStr("value number " & $i)
+    arena.objSet(root, "a" & $i, v)
+  check arena.objDelete(root, "a3")
+  let s = arena.newStr("x")
+  let list = arena.newArr(initialCap = 1)
+  for i in 0 ..< 10:
+    let v = arena.newFloat(i.float)
+    arena.arrPush(list, v)
+  arena.objSet(root, "list", list)
+  arena.objSet(root, "s", s)
+  arena.setStr(s, 'y'.repeat(100))  # relocates: a free region
+  arena.popOrigin()
+  arena.pushConsumer(2)  # left pushed on purpose
+
+proc treeB(arena: var Arena): NodeId =
+  ## Another tree, with a wide object, under its own origin and consumer.
+  let origin = arena.registerOrigin(sfJson, "b.json")
+  arena.pushOrigin(origin)
+  let tracked = arena.tracking != nil
+  if tracked: arena.pushConsumer(7)
+  result = arena.loadJson("""{"title": "B", "tags": ["x", "y"], "n": 3}""")
+  let wide = arena.newObj(initialCap = 4)
+  for i in 0 ..< 20:
+    let v = arena.newInt(i)
+    arena.objSet(wide, "b" & $i, v)
+  arena.objSet(result, "wide", wide)
+  let copied = arena.newStr("tail")
+  arena.objSet(result, "tail", copied)
+  if tracked: arena.popConsumer()
+  arena.popOrigin()
+
+suite "Node creation - reserve":
+  test "makes room without changing anything":
+    var arena = initArena()
+    let before = arena.newStr("before")
+    let snapshot = saveBytes(arena)
+    arena.reserve(nodes = 1000, strings = 50_000, entries = 2000, children = 500)
+    check saveBytes(arena) == snapshot
+    check arena.getStr(before) == "before"
+    check arena.nodes.capacity >= 1001
+    check arena.nodeOrigins.capacity >= 1001
+    check arena.strings.capacity >= arena.strings.len + 50_000
+    check arena.entries.capacity >= 2000
+    check arena.children.capacity >= 500
+    arena.reserve()  # nothing more
+    check saveBytes(arena) == snapshot
+
+  test "the buffers do not move while that much is added":
+    var src = initArena()
+    let root = src.loadJson("""{"a": [1, 2, {"b": "text", "c": [true, null]}], "d": "more"}""")
+    var dst = initArena()
+    dst.reserve(nodes = src.nodes.len, strings = src.strings.len,
+                entries = src.entries.len, children = src.children.len)
+    let caps = [dst.nodes.capacity, dst.nodeOrigins.capacity, dst.strings.capacity,
+                dst.entries.capacity, dst.children.capacity]
+    let copy = dst.copySubtree(src, root)
+    check [dst.nodes.capacity, dst.nodeOrigins.capacity, dst.strings.capacity,
+           dst.entries.capacity, dst.children.capacity] == caps
+    var plain = initArena()
+    discard plain.copySubtree(src, root)
+    check saveBytes(dst) == saveBytes(plain)
+    check dst.toJson(copy) == src.toJson(root)
+
+suite "Node creation - resetArena":
+  test "empties every buffer and keeps their capacity":
+    var arena = initArena()
+    arena.registerJsonLoader()
+    arena.treeA()
+    check arena.stringFreeList.len > 0
+    check arena.keyIndex.len > 1
+    check arena.accesses.len > 0
+    let log = arena.tracking
+    let caps = [arena.nodes.capacity, arena.strings.capacity,
+                arena.entries.capacity, arena.children.capacity]
+    arena.resetArena()
+    check arena.nodes.len == 0
+    check arena.strings.len == 0
+    check arena.entries.len == 0
+    check arena.children.len == 0
+    check arena.keyIndex == @[0'u32]
+    check arena.stringFreeList.len == 0
+    check arena.sources.len == 0
+    check arena.origins.len == 0
+    check arena.nodeOrigins.len == 0
+    check arena.originStack.len == 0
+    check arena.currentOrigin() == InvalidOriginId
+    check arena.tracking == log
+    check arena.accesses.len == 0
+    check arena.tracking.cleared.len == 0
+    check arena.tracking.settledLen == 0
+    check arena.currentConsumer() == InvalidConsumerId
+    check arena.loaders.len == 1
+    check [arena.nodes.capacity, arena.strings.capacity,
+           arena.entries.capacity, arena.children.capacity] == caps
+    check saveBytes(arena) == saveBytes(initArena())
+
+  test "tree B after a reset saves what tree B in a fresh arena saves":
+    var reused = initArena()
+    reused.treeA()
+    reused.clearTracking(1)  # a cleared consumer, not yet settled
+    reused.resetArena()
+    let a = reused.treeB()
+    var fresh = initArena()
+    let b = fresh.treeB()
+    check a == b
+    check reused.accesses.len > 0
+    check reused.accesses == fresh.accesses
+    check reused.nodes[uint32(reused.objGet(a, "wide"))].indexOffset != 0
+    check saveBytes(reused) == saveBytes(fresh)
+    # And the reused arena keeps working like the fresh one.
+    let more = reused.newStr("more")
+    let more2 = fresh.newStr("more")
+    reused.objSet(a, "more", more)
+    fresh.objSet(b, "more", more2)
+    check saveBytes(reused) == saveBytes(fresh)
+
+  test "an arena without tracking stays without":
+    var arena = initArena()
+    arena.tracking = nil
+    discard arena.treeB()
+    arena.resetArena()
+    check arena.tracking == nil
+    let root = arena.treeB()
+    var fresh = initArena()
+    fresh.tracking = nil
+    discard fresh.treeB()
+    check saveBytes(arena) == saveBytes(fresh)
+    check arena.getStr(arena.objGet(root, "title")) == "B"
