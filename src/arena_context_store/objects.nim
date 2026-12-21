@@ -67,9 +67,12 @@ proc newObj*(arena: var Arena, initialCap: int = 8): NodeId =
   ## Create a new empty object node.
   let offset = uint32(arena.entries.len)
   let cap = uint32(initialCap)
-  # Reserve capacity slots
-  for i in 0 ..< initialCap:
-    arena.entries.add(Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId))
+  # Reserve capacity slots, in one step.
+  if initialCap > 0:
+    arena.entries.setLenUninit(arena.entries.len + initialCap)
+    let slots = cast[ptr UncheckedArray[Entry]](addr arena.entries[offset])
+    for i in 0 ..< initialCap:
+      slots[i] = Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId)
   result = NodeId(uint32(arena.nodes.len))
   arena.nodes.add(Node(kind: nkObject, entryOffset: offset, entryCount: 0,
                         entryCap: cap, indexOffset: 0))
@@ -279,18 +282,19 @@ template appendEntry(arena, id, node, key, val, h, slot: untyped) =
     )
     node.entryCount += 1
   else:
-    # Must relocate — double capacity
+    # Must relocate — double capacity, growing the buffer in one step: the
+    # existing entries, the new one, then empty slots.
     let newCap = max(node.entryCap * 2, 8'u32)
     let newOffset = uint32(arena.entries.len)
-    # Copy existing entries
-    for i in 0'u32 ..< node.entryCount:
-      arena.entries.add(arena.entries[node.entryOffset + i])
-    # Add the new entry
     let (keyOff, keyLen, _) = arena.allocString(key)
-    arena.entries.add(Entry(keyOffset: keyOff, keyLen: keyLen, valueNode: val))
-    # Fill remaining capacity
+    arena.entries.setLenUninit(arena.entries.len + int(newCap))
+    let slots = cast[ptr UncheckedArray[Entry]](addr arena.entries[newOffset])
+    if node.entryCount > 0:
+      copyMem(slots, addr arena.entries[node.entryOffset],
+              int(node.entryCount) * sizeof(Entry))
+    slots[node.entryCount] = Entry(keyOffset: keyOff, keyLen: keyLen, valueNode: val)
     for i in node.entryCount + 1 ..< newCap:
-      arena.entries.add(Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId))
+      slots[i] = Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId)
     node.entryOffset = newOffset
     node.entryCount += 1
     node.entryCap = newCap

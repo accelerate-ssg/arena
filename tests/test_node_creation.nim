@@ -243,3 +243,52 @@ suite "Node creation - objSetNew":
       check arena.accesses.len == 0
       check arena.objLen(small) == 1
       check arena.objLen(wide) == 20
+
+suite "Node creation - container slots":
+  const Empty = Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId)
+
+  test "newObj and newArr reserve empty slots":
+    var arena = initArena()
+    discard arena.newArr(initialCap = 0)
+    discard arena.newObj(initialCap = 0)
+    check arena.children.len == 0
+    check arena.entries.len == 0
+    let a = arena.newArr(initialCap = 5)
+    let o = arena.newObj(initialCap = 3)
+    check arena.children == @[InvalidNodeId, InvalidNodeId, InvalidNodeId,
+                              InvalidNodeId, InvalidNodeId]
+    check arena.entries == @[Empty, Empty, Empty]
+    check arena.nodes[uint32(a)].childCap == 5
+    check arena.nodes[uint32(o)].entryCap == 3
+
+  test "growth copies the members, adds the new one and leaves empty slots":
+    var arena = initArena()
+    let a = arena.newArr(initialCap = 2)
+    let o = arena.newObj(initialCap = 2)
+    var ids: seq[NodeId]
+    for i in 0 ..< 3:
+      ids.add(arena.newInt(i))
+      arena.arrPush(a, ids[^1])
+      arena.objSet(o, "k" & $i, ids[^1])
+    let an = arena.nodes[uint32(a)]
+    check an.childOffset == 2
+    check an.childCap == 4
+    check arena.children[2 .. 5] == @[ids[0], ids[1], ids[2], InvalidNodeId]
+    let on = arena.nodes[uint32(o)]
+    check on.entryOffset == 2
+    check on.entryCap == 8
+    for i in 0 ..< 3:
+      check arena.entries[2 + i].valueNode == ids[i]
+      check arena.keyEquals(o, i, "k" & $i)
+    for i in 3 ..< 8:
+      check arena.entries[2 + i] == Empty
+    check arena.entries.len == 10
+    # An empty object or array that grows from no capacity at all.
+    let e = arena.newObj(initialCap = 0)
+    let f = arena.newArr(initialCap = 0)
+    arena.objSet(e, "x", ids[0])
+    arena.arrPush(f, ids[0])
+    check arena.objGet(e, "x") == ids[0]
+    check arena.arrGet(f, 0) == ids[0]
+    check arena.nodes[uint32(e)].entryCap == 8
+    check arena.nodes[uint32(f)].childCap == 4
