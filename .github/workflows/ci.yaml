@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache Nim
+        uses: actions/cache@v6
+        with:
+          path: ~/.choosenim
+          key: ${{ runner.os }}-${{ matrix.os }}-nim-${{ hashFiles('**/nim.cfg') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.os }}-nim-
+
+      - name: Cache Nimble
+        uses: actions/cache@v6
+        with:
+          path: ~/.nimble
+          key: ${{ runner.os }}-${{ matrix.os }}-nimble-${{ hashFiles('**/*.nimble') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.os }}-nimble-
+
+      - name: Set up Nim
+        uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: "2.4.4"
+
+      - name: Check the package
+        run: nimble check
+
+      - name: Build the library with acc's flags
+        shell: bash
+        run: nim c --hints:off -p:src --threads:on --mm:orc --deepcopy:on src/arena_context_store.nim
+
+      # Every suite runs, and the job fails afterwards if any of them did.
+      - name: Run the tests
+        shell: bash
+        run: |
+          failed=()
+          for suite in tests/test_*.nim; do
+            echo "::group::$suite"
+            if ! nim c -r --hints:off -d:release -p:src --threads:on --mm:orc "$suite"; then
+              failed+=("$suite")
+            fi
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            printf 'Failed: %s\n' "${failed[@]}"
+            exit 1
+          fi
+
+      - name: Build the benchmarks
+        shell: bash
+        run: |
+          for bench in bench/bench.nim bench/node_creation.nim; do
+            nim c --hints:off -d:release --mm:orc "$bench"
+          done
