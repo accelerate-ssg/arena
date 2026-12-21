@@ -58,6 +58,36 @@ proc getStr*(arena: Arena, id: NodeId): string =
   node.expectKind(nkString)
   readString(arena, node.strOffset, node.strLen)
 
+proc strEquals*(arena: Arena, id: NodeId, s: string): bool =
+  ## Whether the string node equals `s`, compared in the heap without
+  ## copying it out: `getStr(id) == s` allocates a copy each time. Raises
+  ## and records like `getStr`.
+  arena.recordAccess(akRead, id)
+  let node = arena.nodes[uint32(id)]
+  node.expectKind(nkString)
+  if node.strLen != uint32(s.len):
+    return false
+  node.strLen == 0 or
+    equalMem(unsafeAddr arena.strings[node.strOffset], unsafeAddr s[0],
+             int(node.strLen))
+
+proc strEquals*(a: Arena, aId: NodeId, b: Arena, bId: NodeId): bool =
+  ## Whether two string nodes hold the same bytes. They may be in the same
+  ## arena or in two. Records a read of each node in the arena it belongs
+  ## to, both before either kind is checked, and raises like `getStr` if
+  ## either is not a string.
+  a.recordAccess(akRead, aId)
+  b.recordAccess(akRead, bId)
+  let x = a.nodes[uint32(aId)]
+  let y = b.nodes[uint32(bId)]
+  x.expectKind(nkString)
+  y.expectKind(nkString)
+  if x.strLen != y.strLen:
+    return false
+  x.strLen == 0 or
+    equalMem(unsafeAddr a.strings[x.strOffset], unsafeAddr b.strings[y.strOffset],
+             int(x.strLen))
+
 proc setStr*(arena: var Arena, id: NodeId, val: string) =
   ## Mutate an existing string node's value.
   arena.recordAccess(akWrite, id)
