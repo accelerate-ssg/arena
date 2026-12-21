@@ -47,9 +47,12 @@ const JsonDepthLimit = 1000
 
 type JsonScratch = object
   ## The values and keys of the containers still open, innermost last. Each
-  ## container is created when it closes, at its exact size.
+  ## container is created when it closes, at its exact size. The keys are
+  ## kept as one text with the offset each starts at, rather than a string
+  ## each: key `i` runs to where key `i + 1` starts, or to the end.
   values: seq[NodeId]
-  keys: seq[string]
+  keyText: string
+  keyStarts: seq[int]
 
 proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
                 depth: int): NodeId =
@@ -93,12 +96,14 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
       raiseParseErr(p, "}")
     discard getTok(p)
     let first = s.values.len
-    let firstKey = s.keys.len
+    let firstKey = s.keyStarts.len
+    let firstText = s.keyText.len
     while p.tok != tkCurlyRi:
       if p.tok != tkString:
         raiseParseErr(p, "string literal as key")
       # getTok reuses p.a, so the key is taken first.
-      s.keys.add(move p.a)
+      s.keyStarts.add(s.keyText.len)
+      s.keyText.add(p.a)
       discard getTok(p)
       eat(p, tkColon)
       let value = arena.parseValue(p, s, depth + 1)
@@ -111,9 +116,12 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
     # objSet keeps a repeated key at its first position with its last value,
     # as parseJson's table does.
     for i in 0 ..< count:
-      arena.objSet(result, s.keys[firstKey + i], s.values[first + i])
+      let a = s.keyStarts[firstKey + i]
+      let b = if i + 1 < count: s.keyStarts[firstKey + i + 1] else: s.keyText.len
+      arena.objSet(result, s.keyText.toOpenArray(a, b - 1), s.values[first + i])
     s.values.setLen(first)
-    s.keys.setLen(firstKey)
+    s.keyStarts.setLen(firstKey)
+    s.keyText.setLen(firstText)
   of tkBracketLe:
     if depth > JsonDepthLimit:
       raiseParseErr(p, "]")

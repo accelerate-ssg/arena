@@ -30,6 +30,19 @@ proc newStr*(arena: var Arena, val: string): NodeId =
   let (offset, length, cap) = arena.allocString(val)
   addNode(arena, Node(kind: nkString, strOffset: offset, strLen: length, strCap: cap))
 
+proc newStr*(arena: var Arena, val: openArray[char]): NodeId =
+  ## A string node holding the bytes of `val`: the node, origin and record
+  ## `newStr` of the same `string` makes, without a `string` to hold them,
+  ## so a slice of a buffer, such as another arena's string heap, is copied
+  ## straight into this arena's.
+  ##
+  ## `val` may also lie in this arena's own string heap, for example a slice
+  ## of another of its strings or keys. Growing the heap would move those
+  ## bytes before they are copied, so `allocString` detects this and copies
+  ## them out first: no precondition on the caller.
+  let (offset, length, cap) = arena.allocString(val)
+  addNode(arena, Node(kind: nkString, strOffset: offset, strLen: length, strCap: cap))
+
 proc kind*(arena: Arena, id: NodeId): NodeKind =
   arena.recordAccess(akRead, id)
   arena.nodes[uint32(id)].kind

@@ -262,6 +262,50 @@ suite "loadJson - Origins and Records":
     # No duplicate keys here, so nothing more than one write per node and edge.
     check arena.accesses.len == expected
 
+  test "the records, in order, repeated keys included":
+    proc w(id: int, edge = NoEdge): AccessRecord =
+      AccessRecord(kind: akWrite, nodeId: NodeId(uint32(id)), edge: edge,
+                   consumerId: 3)
+    block:
+      # A repeated key rebinds its first slot: a second write of that edge.
+      var arena = initArena()
+      arena.pushConsumer(3)
+      let root = arena.loadJson("""{"a":1,"b":2,"a":3}""")
+      arena.popConsumer()
+      check root == NodeId(3)
+      check arena.accesses == @[w(0), w(1), w(2), w(3), w(3, 0), w(3, 1), w(3, 0)]
+    block:
+      var arena = initArena()
+      arena.pushConsumer(3)
+      let root = arena.loadJson("""{"o":{"x":1,"":2,"x":4},"y":[3],"":{}}""")
+      arena.popConsumer()
+      check root == NodeId(7)
+      check arena.accesses == @[w(0), w(1), w(2), w(3), w(3, 0), w(3, 1), w(3, 0),
+                                w(4), w(5), w(5, 0), w(6), w(7), w(7, 0), w(7, 1),
+                                w(7, 2)]
+    block:
+      # Wider than KeyIndexThreshold, with a repeat once the index exists.
+      var text = "{"
+      for i in 0 ..< 20:
+        text.add("\"k" & $i & "\":" & $i & ",")
+      text.add("\"k3\":20}")
+      var arena = initArena()
+      arena.pushConsumer(3)
+      let root = arena.loadJson(text)
+      arena.popConsumer()
+      var want: seq[AccessRecord]
+      for i in 0 .. 21:
+        want.add(w(i))
+      for i in 0 ..< 20:
+        want.add(w(21, uint32(i)))
+      want.add(w(21, 3))
+      check root == NodeId(21)
+      check arena.accesses == want
+      check arena.nodes[uint32(root)].indexOffset != 0
+      check arena.getInt(arena.objGet(root, "k3")) == 20
+      check arena.objGetKey(root, 3) == "k3"
+      check arena.objLen(root) == 20
+
   test "jsonLoader pops its origin when parsing raises":
     var arena = initArena()
     arena.registerJsonLoader()
