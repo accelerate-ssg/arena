@@ -23,6 +23,9 @@
 ##   ... reload the changed file under pushConsumer(loaderId) ...
 ##   let stale = arena.invalidatedBy(loaderId)
 ##   for consumer in stale: re-render it (clearing its records first)
+##
+## When several files changed, reload each under its own loader id and ask
+## once: `arena.invalidatedBy(changedLoaderIds)`.
 
 import std/[tables, sets]
 import types
@@ -73,3 +76,70 @@ proc invalidatedBy*(arena: Arena, writerId: uint32): HashSet[uint32] =
       writes.add(rec)
   result = arena.invalidatedBy(writes)
   result.excl(writerId)
+
+type WrittenBy = object
+  ## Who wrote one (node, edge) or one container's edge set, as far as the
+  ## exclusion rule needs to know: a single writer, or more than one.
+  writer: uint32
+  many: bool
+
+proc noteWriter(table: var Table[(NodeId, uint32), WrittenBy],
+                key: (NodeId, uint32), writer: uint32) {.inline.} =
+  table.withValue(key, found):
+    if found.writer != writer:
+      found.many = true
+  do:
+    table[key] = WrittenBy(writer: writer)
+
+proc staleFor(by: WrittenBy, consumer: uint32): bool {.inline.} =
+  ## A writer is excluded only from the effect of its own writes.
+  by.many or by.writer != consumer
+
+proc invalidatedBy*(arena: Arena, writerIds: HashSet[uint32]): HashSet[uint32] =
+  ## Return the consumers made stale by everything any of `writerIds` has
+  ## written since its records were last cleared: exactly the union of
+  ## `invalidatedBy(arena, w)` over each `w` in the set. Each writer is
+  ## excluded only from the effect of its own writes, so a writer in the set
+  ## that read what another one wrote is reported.
+  ##
+  ## Two passes over the log however many writers there are, where one query
+  ## per writer would take two each.
+  if arena.tracking == nil or writerIds.len == 0:
+    return
+  arena.settle()
+
+  # Edge writes are keyed by (container, NoEdge) in `containers`, so both
+  # indexes share one key type.
+  var nodeEdges = initTable[(NodeId, uint32), WrittenBy]()
+  var containers = initTable[(NodeId, uint32), WrittenBy]()
+  var consumer = InvalidConsumerId
+  var isWriter = false
+  var seen = false
+  for rec in arena.tracking.accesses:
+    if rec.kind != akWrite:
+      continue
+    # A consumer's records mostly follow each other.
+    if not seen or rec.consumerId != consumer:
+      seen = true
+      consumer = rec.consumerId
+      isWriter = consumer in writerIds
+    if not isWriter:
+      continue
+    nodeEdges.noteWriter((rec.nodeId, rec.edge), consumer)
+    if rec.edge != NoEdge:
+      containers.noteWriter((rec.nodeId, NoEdge), consumer)
+  if nodeEdges.len == 0:
+    return
+
+  for rec in arena.tracking.accesses:
+    case rec.kind
+    of akRead:
+      nodeEdges.withValue((rec.nodeId, rec.edge), by):
+        if by[].staleFor(rec.consumerId):
+          result.incl(rec.consumerId)
+    of akIterate:
+      containers.withValue((rec.nodeId, NoEdge), by):
+        if by[].staleFor(rec.consumerId):
+          result.incl(rec.consumerId)
+    of akWrite:
+      discard
