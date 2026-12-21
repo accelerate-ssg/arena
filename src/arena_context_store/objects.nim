@@ -282,19 +282,18 @@ template appendEntry(arena, id, node, key, val, h, slot: untyped) =
     )
     node.entryCount += 1
   else:
-    # Must relocate — double capacity, growing the buffer in one step: the
-    # existing entries, the new one, then empty slots.
+    # Must relocate — double capacity
     let newCap = max(node.entryCap * 2, 8'u32)
     let newOffset = uint32(arena.entries.len)
+    # Copy existing entries
+    for i in 0'u32 ..< node.entryCount:
+      arena.entries.add(arena.entries[node.entryOffset + i])
+    # Add the new entry
     let (keyOff, keyLen, _) = arena.allocString(key)
-    arena.entries.setLenUninit(arena.entries.len + int(newCap))
-    let slots = cast[ptr UncheckedArray[Entry]](addr arena.entries[newOffset])
-    if node.entryCount > 0:
-      copyMem(slots, addr arena.entries[node.entryOffset],
-              int(node.entryCount) * sizeof(Entry))
-    slots[node.entryCount] = Entry(keyOffset: keyOff, keyLen: keyLen, valueNode: val)
+    arena.entries.add(Entry(keyOffset: keyOff, keyLen: keyLen, valueNode: val))
+    # Fill remaining capacity
     for i in node.entryCount + 1 ..< newCap:
-      slots[i] = Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId)
+      arena.entries.add(Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId))
     node.entryOffset = newOffset
     node.entryCount += 1
     node.entryCap = newCap

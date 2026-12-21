@@ -5,6 +5,10 @@
 ## Build with:
 ##   nim c -d:release --mm:orc --hints:off --out:<outside the tree> bench/node_creation.nim
 ##
+## To compare two versions of the library, build both with
+## `--passC:-falign-functions=64` and run them interleaved: otherwise rows
+## move by several percent with the binary's code layout alone.
+##
 ## Every row is the best of 9 trials, with tracking off (`tracking = nil`).
 ## Rows that need a proc this checkout lacks are left out, so the same
 ## source builds against an older library for before/after runs.
@@ -19,11 +23,16 @@ var rows: seq[Row]
 
 template bench(name: string, ops: int, unit: string, body: untyped) =
   block:
-    body  # warmup
+    # Each row runs in a proc of its own, so that rows added or left out do
+    # not move the code of the others (build with -falign-functions=64 to
+    # compare two libraries row by row).
+    proc run() {.nimcall, noinline.} =
+      body
+    run()  # warmup
     var best = int64.high
     for trial in 0 ..< 9:
       let start = getMonoTime()
-      body
+      run()
       let elapsed = (getMonoTime() - start).inNanoseconds
       if elapsed < best: best = elapsed
     rows.add((name, best.float / ops.float, unit))
