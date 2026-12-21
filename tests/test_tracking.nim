@@ -6,7 +6,8 @@ import arena_context_store/objects
 import arena_context_store/api
 import arena_context_store/tracking
 import arena_context_store/invalidation
-import std/sets
+import arena_context_store/serialize
+import std/[random, sequtils, sets, streams]
 
 suite "Tracking - Consumer Management":
   test "no consumer active by default":
@@ -294,6 +295,74 @@ suite "Tracking - Clear and Query":
     arena.clearTracking(1)
     check arena.writeSet(1).len == 0
     check n2 in arena.writeSet(2)
+
+  test "a cleared consumer keeps what it records afterwards":
+    var arena = initArena()
+    let before = arena.newInt(1)
+    let after = arena.newInt(2)
+    arena.pushConsumer(1)
+    discard arena.getInt(before)
+    arena.popConsumer()
+    arena.clearTracking(1)
+    arena.pushConsumer(1)
+    discard arena.getInt(after)
+    arena.popConsumer()
+    check arena.readSet(1) == @[after]
+    # And the same when it is cleared again before anything read the log.
+    arena.clearTracking(1)
+    arena.clearTracking(1)
+    check arena.readSet(1).len == 0
+
+  test "clearing everything forgets what was cleared before":
+    var arena = initArena()
+    let n = arena.newInt(1)
+    arena.pushConsumer(1)
+    for i in 0 ..< 10: discard arena.getInt(n)
+    arena.clearTracking(1)
+    arena.clearTracking()
+    discard arena.getInt(n)
+    arena.popConsumer()
+    check arena.accesses.len == 1
+
+  test "clearing does not let the log grow without end":
+    var arena = initArena()
+    let n = arena.newInt(1)
+    for round in 0 ..< 1000:
+      arena.clearTracking(1)
+      arena.pushConsumer(1)
+      for i in 0 ..< 100: discard arena.getInt(n)
+      arena.popConsumer()
+    check arena.tracking.accesses.len < 10_000
+    check arena.accesses.len == 100
+
+  test "any order of clearing, recording and asking gives the records of a plain log":
+    var rng = initRand(7)
+    for round in 0 ..< 50:
+      var arena = initArena()
+      var nodes: seq[NodeId]
+      for i in 0 ..< 20: nodes.add arena.newInt(i)
+      var expected: seq[(uint32, NodeId)]
+      for step in 0 ..< 400:
+        let consumer = uint32(rng.rand(5))
+        case rng.rand(9)
+        of 0 .. 5:
+          arena.pushConsumer(consumer)
+          for i in 0 .. rng.rand(40):
+            let node = nodes[rng.rand(19)]
+            discard arena.getInt(node)
+            expected.add (consumer, node)
+          arena.popConsumer()
+        of 6, 7:
+          arena.clearTracking(consumer)
+          expected.keepItIf(it[0] != consumer)
+        of 8:
+          check arena.accesses.mapIt((it.consumerId, it.nodeId)) == expected
+        else:
+          let stream = newStringStream()
+          arena.saveArena(stream)
+          stream.setPosition(0)
+          check stream.loadArena.accesses.mapIt((it.consumerId, it.nodeId)) == expected
+      check arena.accesses.mapIt((it.consumerId, it.nodeId)) == expected
 
   test "readSet returns unique NodeIds":
     var arena = initArena()

@@ -3,7 +3,7 @@
 ## The arena consists of multiple contiguous buffers, each independently growable.
 ## NodeId is a stable identifier that is never reused or reassigned.
 
-import std/hashes
+import std/[hashes, tables]
 
 type
   NodeId* = distinct uint32
@@ -100,7 +100,14 @@ type
     ## through an immutable Arena: readers never need var access to the
     ## data buffers themselves. Set to nil to disable tracking entirely
     ## (e.g. on a full build, where nothing consumes it).
+    ##
+    ## `accesses` may still hold records of consumers that have been cleared.
+    ## Use the procs in tracking.nim, which leave those out.
     accesses*: seq[AccessRecord]
+    cleared*: Table[uint32, int]
+      ## Consumers cleared since the log was last settled, and how long it
+      ## was then: their records before that position are gone.
+    settledLen*: int  ## the length of the log when it was last settled
     consumerStack*: seq[uint32]  ## push/pop consumer context
 
   # --- Loader Registry ---
