@@ -40,7 +40,7 @@ type
       entryOffset*: uint32 ## byte offset into entries buffer
       entryCount*: uint32   ## number of key-value pairs
       entryCap*: uint32     ## allocated capacity
-      trieOffset*: uint32   ## byte offset into tries buffer (0 = no trie)
+      indexOffset*: uint32  ## offset of the hash index in keyIndex (0 = none)
 
   Entry* = object
     keyOffset*: uint32  ## byte offset into strings buffer
@@ -127,6 +127,9 @@ type
     strings*: seq[byte]
     entries*: seq[Entry]
     children*: seq[NodeId]
+    keyIndex*: seq[uint32]
+      ## Hash indexes of wide objects, one region per object (see
+      ## objects.nim). Element 0 is reserved: offset 0 means "no index".
     stringFreeList*: seq[FreeRegion]
     # Origin tracking
     sources*: seq[string]         ## interned source paths
@@ -168,6 +171,7 @@ proc initArena*(): Arena =
     strings: @[],
     entries: @[],
     children: @[],
+    keyIndex: @[0'u32],
     stringFreeList: @[],
     sources: @[],
     origins: @[],
