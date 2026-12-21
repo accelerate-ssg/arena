@@ -128,6 +128,10 @@ suite "Node creation - slice overloads":
     arena.objSet(obj, text.toOpenArray(0, 5), s)
     check arena.objGet(obj, "prefix") == s
 
+  # Without allocString's guard this still passes in a plain build, since a
+  # read of the freed heap usually sees the old bytes. Built with
+  # -d:useMalloc and -fsanitize=address it then fails with a
+  # heap-use-after-free; with the guard it is clean.
   test "a slice of the arena's own string heap, while the heap grows":
     var arena = initArena()
     let first = arena.newStr("the first string")

@@ -119,6 +119,27 @@ bench "build objects of 8 short strings", SmallObjects, "object":
       arena.objSet(o, Keys[k], v)
   sink += int64(arena.nodeCount)
 
+when declared(objSetNew):
+  bench "build objects of 8 ints, objSetNew", SmallObjects, "object":
+    var arena = initArena()
+    arena.tracking = nil
+    for i in 0 ..< SmallObjects:
+      let o = arena.newObj(initialCap = 8)
+      for k in 0 ..< 8:
+        let v = arena.newInt(k)
+        arena.objSetNew(o, Keys[k], v)
+    sink += int64(arena.nodeCount)
+
+  bench "build objects of 8 short strings, objSetNew", SmallObjects, "object":
+    var arena = initArena()
+    arena.tracking = nil
+    for i in 0 ..< SmallObjects:
+      let o = arena.newObj(initialCap = 8)
+      for k in 0 ..< 8:
+        let v = arena.newStr(Values[k])
+        arena.objSetNew(o, Keys[k], v)
+    sink += int64(arena.nodeCount)
+
 bench "newInt alone", SmallObjects * 8, "node":
   var arena = initArena()
   arena.tracking = nil
