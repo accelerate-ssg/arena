@@ -240,21 +240,27 @@ suite "loadJson - Origins and Records":
       check rec.kind == akWrite
       writes.incl((rec.nodeId, rec.edge))
     var stack = @[root]
+    var expected = 0
     while stack.len > 0:
       let id = stack.pop()
+      inc expected
       check (id, NoEdge) in writes
       let n = arena.nodes[uint32(id)]
       case n.kind
       of nkArray:
         for i in 0'u32 ..< n.childLen:
+          inc expected
           check (id, i) in writes
           stack.add(arena.children[n.childOffset + i])
       of nkObject:
         for i in 0'u32 ..< n.entryCount:
+          inc expected
           check (id, i) in writes
           stack.add(arena.entries[n.entryOffset + i].valueNode)
       else:
         discard
+    # No duplicate keys here, so nothing more than one write per node and edge.
+    check arena.accesses.len == expected
 
   test "jsonLoader pops its origin when parsing raises":
     var arena = initArena()

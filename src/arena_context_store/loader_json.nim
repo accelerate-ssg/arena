@@ -158,7 +158,9 @@ proc loadJson*(arena: var Arena, data: string): NodeId =
     p.close()
 
 proc jsonLoader*(arena: var Arena, data: string, path: string): NodeId =
-  ## Parse JSON string and load into arena with origin tracking.
+  ## Parse JSON string and load into arena with origin tracking. Input that
+  ## does not parse raises JsonParsingError; the nodes built before the error
+  ## stay in the arena, unreachable but tagged with this file's origin.
   let oid = arena.registerOrigin(sfJson, path)
   arena.pushOrigin(oid)
   try:
