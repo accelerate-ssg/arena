@@ -22,6 +22,7 @@
 ## the index is decided by `indexOffset != 0` alone, never by the entry count.
 
 import types
+import compat
 import string_heap
 import origins
 import tracking
@@ -69,7 +70,7 @@ proc newObj*(arena: var Arena, initialCap: int = 8): NodeId =
   let cap = uint32(initialCap)
   # Reserve capacity slots, in one step.
   if initialCap > 0:
-    arena.entries.setLenUninit(arena.entries.len + initialCap)
+    arena.entries.growUninit(arena.entries.len + initialCap)
     let slots = cast[ptr UncheckedArray[Entry]](addr arena.entries[offset])
     for i in 0 ..< initialCap:
       slots[i] = Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId)

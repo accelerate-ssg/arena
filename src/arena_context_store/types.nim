@@ -4,6 +4,7 @@
 ## NodeId is a stable identifier that is never reused or reassigned.
 
 import std/[hashes, tables]
+import compat
 
 type
   NodeId* = distinct uint32
@@ -183,10 +184,13 @@ proc initArena*(): Arena =
 
 proc reserveMore[T](s: var seq[T], extra: int) =
   ## Grow the capacity of `s` to hold `extra` more elements, keeping its
-  ## length and contents.
-  if extra > 0 and s.capacity < s.len + extra:
+  ## length and contents. Growing the length reallocates only when the
+  ## buffer lacks room, and shrinking it back keeps the buffer, so this is
+  ## a no-op when there is room already. (`capacity` would say so up
+  ## front, but does not compile on Nim 2.0.0.)
+  if extra > 0:
     let len = s.len
-    s.setLenUninit(len + extra)
+    s.growUninit(len + extra)
     s.setLen(len)  # shrinking keeps the buffer
 
 proc reserve*(arena: var Arena, nodes = 0, strings = 0, entries = 0,

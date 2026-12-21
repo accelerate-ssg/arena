@@ -3,6 +3,7 @@
 ## Array children are stored in a contiguous buffer of NodeId values.
 
 import types
+import compat
 import origins
 import tracking
 
@@ -12,7 +13,7 @@ proc newArr*(arena: var Arena, initialCap: int = 4): NodeId =
   let cap = uint32(initialCap)
   # Reserve capacity slots, in one step.
   if initialCap > 0:
-    arena.children.setLenUninit(arena.children.len + initialCap)
+    arena.children.growUninit(arena.children.len + initialCap)
     let slots = cast[ptr UncheckedArray[NodeId]](addr arena.children[offset])
     for i in 0 ..< initialCap:
       slots[i] = InvalidNodeId
@@ -70,7 +71,7 @@ proc arrPush*(arena: var Arena, id: NodeId, val: NodeId) =
     # existing children, the new one, then empty slots.
     let newCap = max(node.childCap * 2, 4'u32)
     let newOffset = uint32(arena.children.len)
-    arena.children.setLenUninit(arena.children.len + int(newCap))
+    arena.children.growUninit(arena.children.len + int(newCap))
     let slots = cast[ptr UncheckedArray[NodeId]](addr arena.children[newOffset])
     if node.childLen > 0:
       copyMem(slots, addr arena.children[node.childOffset],

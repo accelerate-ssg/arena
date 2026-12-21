@@ -1,6 +1,19 @@
 import std/[unittest, streams, strutils, tables, json]
 import arena_context_store
 
+proc capOf[T](s: seq[T]): int =
+  ## `s.capacity`, which does not compile on Nim 2.0.0. Before 2.0.6 it is
+  ## read from the seq's payload, which starts with the capacity, the way
+  ## that version's `capacity` means to.
+  when (NimMajor, NimMinor, NimPatch) >= (2, 0, 6):
+    s.capacity
+  else:
+    type Raw = object
+      len: int
+      p: ptr int
+    let raw = cast[ptr Raw](unsafeAddr s)
+    if raw.p == nil: 0 else: raw.p[] and not (1 shl (sizeof(int) * 8 - 2))
+
 proc canonicalNode(n: Node): Node =
   ## `n` with its padding and unused union bytes zeroed.
   var buf: array[sizeof(Node), byte]
@@ -141,10 +154,10 @@ suite "Node creation - slice overloads":
     var last = first
     var moves = 0
     for i in 0 ..< 3000:
-      let before = arena.strings.capacity
+      let before = arena.strings.capOf
       let n = arena.nodes[uint32(last)]
       last = arena.newStr(arena.heapSlice(n.strOffset, n.strLen))
-      if arena.strings.capacity != before:
+      if arena.strings.capOf != before:
         inc moves
       # A key taken from the heap, as a new key and as a value's text.
       let k = arena.newStr(arena.heapSlice(keyEntry.keyOffset, keyEntry.keyLen))
@@ -345,12 +358,21 @@ suite "Node creation - reserve":
     arena.reserve(nodes = 1000, strings = 50_000, entries = 2000, children = 500)
     check saveBytes(arena) == snapshot
     check arena.getStr(before) == "before"
-    check arena.nodes.capacity >= 1001
-    check arena.nodeOrigins.capacity >= 1001
-    check arena.strings.capacity >= arena.strings.len + 50_000
-    check arena.entries.capacity >= 2000
-    check arena.children.capacity >= 500
+    check arena.nodes.capOf >= 1001
+    check arena.nodeOrigins.capOf >= 1001
+    check arena.strings.capOf >= arena.strings.len + 50_000
+    check arena.entries.capOf >= 2000
+    check arena.children.capOf >= 500
     arena.reserve()  # nothing more
+    check saveBytes(arena) == snapshot
+    # Asking for no more than the room there is moves nothing.
+    let caps = [arena.nodes.capOf, arena.nodeOrigins.capOf, arena.strings.capOf,
+                arena.entries.capOf, arena.children.capOf]
+    let at = [cast[uint](addr arena.nodes[0]), cast[uint](addr arena.strings[0])]
+    arena.reserve(nodes = 10, strings = 100, entries = 10, children = 10)
+    check [arena.nodes.capOf, arena.nodeOrigins.capOf, arena.strings.capOf,
+           arena.entries.capOf, arena.children.capOf] == caps
+    check [cast[uint](addr arena.nodes[0]), cast[uint](addr arena.strings[0])] == at
     check saveBytes(arena) == snapshot
 
   test "the buffers do not move while that much is added":
@@ -359,11 +381,11 @@ suite "Node creation - reserve":
     var dst = initArena()
     dst.reserve(nodes = src.nodes.len, strings = src.strings.len,
                 entries = src.entries.len, children = src.children.len)
-    let caps = [dst.nodes.capacity, dst.nodeOrigins.capacity, dst.strings.capacity,
-                dst.entries.capacity, dst.children.capacity]
+    let caps = [dst.nodes.capOf, dst.nodeOrigins.capOf, dst.strings.capOf,
+                dst.entries.capOf, dst.children.capOf]
     let copy = dst.copySubtree(src, root)
-    check [dst.nodes.capacity, dst.nodeOrigins.capacity, dst.strings.capacity,
-           dst.entries.capacity, dst.children.capacity] == caps
+    check [dst.nodes.capOf, dst.nodeOrigins.capOf, dst.strings.capOf,
+           dst.entries.capOf, dst.children.capOf] == caps
     var plain = initArena()
     discard plain.copySubtree(src, root)
     check saveBytes(dst) == saveBytes(plain)
@@ -378,8 +400,8 @@ suite "Node creation - resetArena":
     check arena.keyIndex.len > 1
     check arena.accesses.len > 0
     let log = arena.tracking
-    let caps = [arena.nodes.capacity, arena.strings.capacity,
-                arena.entries.capacity, arena.children.capacity]
+    let caps = [arena.nodes.capOf, arena.strings.capOf,
+                arena.entries.capOf, arena.children.capOf]
     arena.resetArena()
     check arena.nodes.len == 0
     check arena.strings.len == 0
@@ -398,8 +420,8 @@ suite "Node creation - resetArena":
     check arena.tracking.settledLen == 0
     check arena.currentConsumer() == InvalidConsumerId
     check arena.loaders.len == 1
-    check [arena.nodes.capacity, arena.strings.capacity,
-           arena.entries.capacity, arena.children.capacity] == caps
+    check [arena.nodes.capOf, arena.strings.capOf,
+           arena.entries.capOf, arena.children.capOf] == caps
     check saveBytes(arena) == saveBytes(initArena())
 
   test "tree B after a reset saves what tree B in a fresh arena saves":

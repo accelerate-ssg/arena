@@ -6,6 +6,7 @@
 
 import std/algorithm
 import types
+import compat
 
 proc allocString*(arena: var Arena, data: openArray[byte]): tuple[offset, len, cap: uint32]
 
@@ -61,7 +62,7 @@ proc storeString(arena: var Arena, data: openArray[byte]): tuple[offset, len, ca
 
   # Append to end. One pass over the new bytes: the content, then zeroes.
   let offset = uint32(arena.strings.len)
-  arena.strings.setLenUninit(arena.strings.len + int(cap))
+  arena.strings.growUninit(arena.strings.len + int(cap))
   let dst = cast[ptr UncheckedArray[byte]](addr arena.strings[offset])
   if dataLen > 0:
     copyMem(dst, unsafeAddr data[0], int(dataLen))
