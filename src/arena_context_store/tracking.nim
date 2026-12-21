@@ -40,7 +40,7 @@ proc currentConsumer*(arena: Arena): uint32 =
 # --- Internal recording ---
 
 proc recordAccess*(arena: Arena, kind: AccessKind, nodeId: NodeId,
-                   edge: uint32 = NoEdge) =
+                   edge: uint32 = NoEdge) {.inline.} =
   ## Record an access if a consumer is active. Called by read/write procs.
   ## `edge` is the entry index (objects) or child index (arrays) when the
   ## access traversed a single edge of a container.

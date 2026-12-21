@@ -18,6 +18,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   consumers that have been cleared. `accesses(arena)` and the other queries
   leave them out, as before. To empty the log, call `clearTracking(arena)`
   rather than shortening the field.
+- `saveArena` writes each buffer as one block of memory instead of field by
+  field, and `loadArena` reads it the same way. The file depends on the memory
+  layout of the program that wrote it. The header describes that layout, and a
+  program with another one rejects the file with `ArenaCacheError`.
+  `ArenaCacheVersion` is 2, so caches from earlier versions are rejected too.
+- `objGet`, `objSet`, `objHas` and `objDelete` find a key of a wide object
+  through a hash index instead of scanning every entry. An object gets an
+  index once it grows past `KeyIndexThreshold` entries (16; build with
+  `-d:KeyIndexThreshold=N` for another value) and keeps it. Binding 16,000
+  content files in one directory object, two lookups and a set per file,
+  cost 28–86 µs per file and now costs 0.2–0.3 µs. Smaller objects are still
+  searched linearly. Entry order, results and the access records are
+  unchanged.
+- The index lives in a new buffer, `Arena.keyIndex`, which `saveArena` writes
+  with the others. `ArenaCacheVersion` is 3, so caches from version 2 are
+  rejected and regenerated.
+- The unused object field `Node.trieOffset` is now `Node.indexOffset`: the
+  offset of the object's index, or 0 for none.
+- `toJson` reads each node once, straight from the buffers, and creates each
+  container at its final size: about 30% faster on a 10,000-node tree. It
+  records one read per node, where a scalar used to be recorded twice, and
+  still records both a read and an iterate for each array and object.
+- `jsonLoader` builds the arena from the parser's tokens, without a
+  `JsonNode` tree in between: about 30% faster. A container's node is now
+  created when it closes, so its children have lower ids than it does.
+- `recordAccess` is inlined into the procs that call it.
+- `copySubtree` copies strings and keys from one string heap straight into
+  the other and appends each key without searching for it: about half the
+  time on a 10,000-node tree.
+- `loadJson` keeps the keys of open objects in one scratch buffer and builds
+  objects of up to `KeyIndexThreshold` distinct keys without the duplicate
+  search: about 12% faster on the same tree.
+- `newObj`, `newArr` and `arrPush` reserve and grow their slots in one step,
+  and `allocString` writes each new region once. Building through `fromJson`
+  is about 25% faster, and `arrPush` on a growing array about 40%.
+- With clang on arm64, `objects.nim` is compiled with `-mno-outline`. The
+  machine outliner shared code between the `objSet` variants through calls
+  that landed in their hot path. No other module or compiler is affected.
+
+### Added
+
+- `invalidatedBy(arena, writerIds)` takes a set of writers and returns the
+  union of what `invalidatedBy(arena, w)` returns for each: a writer is left
+  out only of the effect of its own writes. It passes over the log twice
+  however many writers there are, where one query per writer passes twice
+  each: with 50 changed files and a million records, 6 ms instead of 320 ms.
+- `loadJson(arena, data)` parses JSON text into a new subtree, the same one
+  `fromJson(parseJson(data))` builds, and raises `JsonParsingError` for what
+  `parseJson` rejects. The nodes created before an error stay in the arena,
+  unreachable; parse into a scratch arena for all or nothing.
+- `strEquals(id, s)` and `strEquals(a, aId, b, bId)` compare string nodes
+  in the heap instead of copying them out, as `getStr(id) == s` does. They
+  record what `getStr` records, on each side of a comparison across arenas.
+- `keyEquals(obj, index, key)` answers what `objGetKey(obj, index) == key`
+  answers, with the same bounds error and record, without copying the key.
+- `sameKeys(a, aObj, b, bObj)` says whether two objects, in one arena or
+  two, have the same keys in the same order. It records an iterate of each.
+- `copySubtree(dst, src, id)` copies a subtree of one arena into another.
+  The new nodes take `dst`'s current origin and are recorded as writes,
+  exactly as building the same tree by hand would; nothing is recorded in
+  `src`. Copying within one arena raises `ValueError`.
+- `keyHash(key)`, the 32-bit hash the key index uses (FNV-1a with a final
+  mix). It is written into the cache, so it is the same in every build;
+  changing it requires a new `ArenaCacheVersion`.
+- `newStr`, `objSet` and `allocString` overloads that take `openArray[char]`,
+  so a string or key can be created from a slice of a buffer without a
+  temporary `string`. The slice may lie in the arena's own string heap.
+- `objSetNew(obj, key, val)` appends a key known to be absent without
+  searching for it. It writes the same record, growth and key index as
+  `objSet` does for a new key. Giving it a key the object already holds
+  leaves the key in twice; builds without `-d:release` or `-d:danger` check
+  and raise `AssertionDefect`.
+- `reserve(arena, nodes, strings, entries, children)` makes room in the
+  buffers ahead of time, each amount in addition to what the arena holds.
+- `resetArena(arena)` empties an arena for reuse and keeps the memory of its
+  buffers, its loaders and whether tracking is on. Every id handed out
+  before is invalid afterwards.
+
+### Fixed
+
+- `jsonLoader` pops its origin when the text does not parse. It used to
+  leave the origin on the stack, tagging whatever was created next.
 
 ## [0.1.2] - 2026-11-24
 
