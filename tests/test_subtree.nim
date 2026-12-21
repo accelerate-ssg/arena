@@ -1,4 +1,4 @@
-import std/[unittest, json, math, strutils]
+import std/[unittest, json, math, strutils, streams]
 import arena_context_store
 
 proc objOf(arena: var Arena, keys: openArray[string]): NodeId =
@@ -486,3 +486,91 @@ suite "Subtree - copySubtree":
     let copy = dst.copySubtree(src, root)
     check dst.toJson(copy) == src.toJson(root)
     check dst.nodeCount == 2 * src.nodeCount
+
+  test "an object wider than the index threshold: every key, then save and load":
+    var src = initArena()
+    let obj = src.newObj(initialCap = 2)
+    for i in 0 ..< 40:
+      let v = src.newStr("v" & $i)
+      src.objSet(obj, "key-" & $i, v)
+    let e = src.newStr("empty")
+    src.objSet(obj, "", e)
+    var dst = initArena()
+    discard dst.newStr("before")
+    let copy = dst.copySubtree(src, obj)
+    check dst.nodes[uint32(copy)].indexOffset != 0
+    check dst.objLen(copy) == 41
+    for i in 0 ..< 40:
+      check dst.getStr(dst.objGet(copy, "key-" & $i)) == "v" & $i
+    check dst.getStr(dst.objGet(copy, "")) == "empty"
+    check dst.objGet(copy, "missing") == InvalidNodeId
+    # The copy holds what building it by hand holds, index included.
+    var twin = initArena()
+    discard twin.newStr("before")
+    discard twin.buildByHand(src.toJson(obj))
+    check dst.keyIndex == twin.keyIndex
+    check dst.strings == twin.strings
+    check dst.entries == twin.entries
+    # Through save and load.
+    var s = newStringStream()
+    dst.saveArena(s)
+    s.setPosition(0)
+    var loaded = loadArena(s)
+    check loaded.nodes[uint32(copy)].indexOffset != 0
+    for i in 0 ..< 40:
+      check loaded.getStr(loaded.objGet(copy, "key-" & $i)) == "v" & $i
+      check loaded.keyEquals(copy, i, "key-" & $i)
+    check loaded.getStr(loaded.objGet(copy, "")) == "empty"
+    check loaded.objGet(copy, "missing") == InvalidNodeId
+    check loaded.toJson(copy) == src.toJson(obj)
+    # And it keeps growing like any object.
+    let more = loaded.newInt(1)
+    loaded.objSet(copy, "key-40", more)
+    check loaded.objGet(copy, "key-40") == more
+    check loaded.objGet(copy, "key-39") != InvalidNodeId
+
+  test "holds what building the same tree by hand holds, wide objects included":
+    var src = initArena()
+    let root = src.fromJson(parseJson(sample))
+    let wide = src.newObj(initialCap = 1)
+    for i in 0 ..< 70:
+      let v = if i mod 2 == 0: src.newStr("s" & $i) else: src.newInt(i)
+      src.objSet(wide, "k" & $i, v)
+    src.objSet(root, "wide", wide)
+    let tree = src.toJson(root)
+
+    proc prepare(): Arena =
+      result = initArena()
+      let o = result.registerOrigin(sfJson, "dst.json")
+      result.pushOrigin(o)
+      discard result.newStr("before")
+      result.popOrigin()
+      result.clearTracking()
+
+    var dst = prepare()
+    dst.pushOrigin(dst.registerOrigin(sfComputed, "copy"))
+    dst.pushConsumer(9)
+    let copy = dst.copySubtree(src, root)
+    dst.popConsumer()
+    dst.popOrigin()
+
+    var twin = prepare()
+    twin.pushOrigin(twin.registerOrigin(sfComputed, "copy"))
+    twin.pushConsumer(9)
+    let built = twin.buildByHand(tree)
+    twin.popConsumer()
+    twin.popOrigin()
+
+    check copy == built
+    check dst.accesses == twin.accesses
+    # Buffer by buffer: saved bytes would also compare the padding of the
+    # records, which holds whatever the stack held.
+    check $dst.nodes == $twin.nodes
+    check dst.strings == twin.strings
+    check dst.stringFreeList == twin.stringFreeList
+    check dst.entries == twin.entries
+    check dst.children == twin.children
+    check dst.keyIndex == twin.keyIndex
+    check dst.sources == twin.sources
+    check dst.origins == twin.origins
+    check dst.nodeOrigins == twin.nodeOrigins

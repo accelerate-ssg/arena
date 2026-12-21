@@ -47,9 +47,12 @@ const JsonDepthLimit = 1000
 
 type JsonScratch = object
   ## The values and keys of the containers still open, innermost last. Each
-  ## container is created when it closes, at its exact size.
+  ## container is created when it closes, at its exact size. The keys are
+  ## kept as one text with the offset each starts at, rather than a string
+  ## each: key `i` runs to where key `i + 1` starts, or to the end.
   values: seq[NodeId]
-  keys: seq[string]
+  keyText: string
+  keyStarts: seq[int]
 
 proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
                 depth: int): NodeId =
@@ -93,12 +96,14 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
       raiseParseErr(p, "}")
     discard getTok(p)
     let first = s.values.len
-    let firstKey = s.keys.len
+    let firstKey = s.keyStarts.len
+    let firstText = s.keyText.len
     while p.tok != tkCurlyRi:
       if p.tok != tkString:
         raiseParseErr(p, "string literal as key")
       # getTok reuses p.a, so the key is taken first.
-      s.keys.add(move p.a)
+      s.keyStarts.add(s.keyText.len)
+      s.keyText.add(p.a)
       discard getTok(p)
       eat(p, tkColon)
       let value = arena.parseValue(p, s, depth + 1)
@@ -108,12 +113,37 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
     eat(p, tkCurlyRi)
     let count = s.values.len - first
     result = arena.newObj(initialCap = count)
-    # objSet keeps a repeated key at its first position with its last value,
-    # as parseJson's table does.
+    template keyStart(i: int): int = s.keyStarts[firstKey + i]
+    template keyEnd(i: int): int =
+      (if i + 1 < count: s.keyStarts[firstKey + i + 1] else: s.keyText.len)
+    # A small object whose keys are all distinct, which is nearly every one,
+    # is built with objSetNew, which writes what objSet would for a new key
+    # without searching the entries. Otherwise objSet keeps a repeated key at
+    # its first position with its last value, as parseJson's table does, and
+    # rebinding it writes that edge again. Wider objects go through objSet
+    # too: its index makes the search cheap, while this check would not be.
+    var allNew = count <= KeyIndexThreshold
+    if allNew:
+      block search:
+        for i in 1 ..< count:
+          let a = keyStart(i)
+          let len = keyEnd(i) - a
+          for j in 0 ..< i:
+            let b = keyStart(j)
+            if keyEnd(j) - b == len and
+                (len == 0 or equalMem(addr s.keyText[a], addr s.keyText[b], len)):
+              allNew = false
+              break search
+    template key(i: int): untyped =
+      s.keyText.toOpenArray(keyStart(i), keyEnd(i) - 1)
     for i in 0 ..< count:
-      arena.objSet(result, s.keys[firstKey + i], s.values[first + i])
+      if allNew:
+        arena.objSetNew(result, key(i), s.values[first + i])
+      else:
+        arena.objSet(result, key(i), s.values[first + i])
     s.values.setLen(first)
-    s.keys.setLen(firstKey)
+    s.keyStarts.setLen(firstKey)
+    s.keyText.setLen(firstText)
   of tkBracketLe:
     if depth > JsonDepthLimit:
       raiseParseErr(p, "]")

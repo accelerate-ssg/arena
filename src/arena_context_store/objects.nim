@@ -21,7 +21,18 @@
 ## even if deletes shrink it below the threshold again: whether a lookup uses
 ## the index is decided by `indexOffset != 0` alone, never by the entry count.
 
+when defined(clang) and defined(arm64):
+  # clang's machine outliner, on by default for arm64, replaces instruction
+  # sequences that several procs of this module share with calls to one
+  # outlined copy. objSet's two overloads and objSetNew are built from one
+  # template, so it found plenty, and the calls landed in objSet's hot path:
+  # a rebind went from 12.4 to 13.3 ns. Without outlining in this module it
+  # takes 10.5, and an append 73 instead of 79 (83 outlined). The rest of
+  # the library and of the program is compiled as before.
+  {.localPassC: "-mno-outline".}
+
 import types
+import compat
 import string_heap
 import origins
 import tracking
@@ -67,9 +78,12 @@ proc newObj*(arena: var Arena, initialCap: int = 8): NodeId =
   ## Create a new empty object node.
   let offset = uint32(arena.entries.len)
   let cap = uint32(initialCap)
-  # Reserve capacity slots
-  for i in 0 ..< initialCap:
-    arena.entries.add(Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId))
+  # Reserve capacity slots, in one step.
+  if initialCap > 0:
+    arena.entries.growUninit(arena.entries.len + initialCap)
+    let slots = cast[ptr UncheckedArray[Entry]](addr arena.entries[offset])
+    for i in 0 ..< initialCap:
+      slots[i] = Entry(keyOffset: 0, keyLen: 0, valueNode: InvalidNodeId)
   result = NodeId(uint32(arena.nodes.len))
   arena.nodes.add(Node(kind: nkObject, entryOffset: offset, entryCount: 0,
                         entryCap: cap, indexOffset: 0))
@@ -97,6 +111,16 @@ proc keysMatch(arena: Arena, entry: Entry, key: string): bool =
   equalMem(unsafeAddr arena.strings[entry.keyOffset],
            unsafeAddr key[0], int(entry.keyLen))
 
+proc keysMatch(arena: Arena, entry: Entry, key: openArray[char]): bool =
+  ## Check if an entry's key matches the given bytes. Kept apart from the
+  ## `string` overload, whose code the small-object lookups depend on.
+  if entry.keyLen != uint32(key.len):
+    return false
+  if entry.keyLen == 0:
+    return true
+  equalMem(unsafeAddr arena.strings[entry.keyOffset],
+           unsafeAddr key[0], int(entry.keyLen))
+
 proc entryHash(arena: Arena, entry: Entry): uint32 =
   if entry.keyLen == 0:
     keyHash("")
@@ -109,7 +133,7 @@ type Probe = object
   slot: uint32   ## where the key is, or the empty slot it would go in
   entry: uint32  ## the entry index, or NotFound
 
-proc probe(arena: Arena, off, entryOffset: uint32, key: string): Probe {.noinline.} =
+proc probe(arena: Arena, off, entryOffset: uint32, key: openArray[char]): Probe {.noinline.} =
   ## Search the index at `off`, of an object whose entries start at
   ## `entryOffset`, for `key`. Not inlined, and given the offsets rather than
   ## the Node, so that the linear path of the callers stays as small as it
@@ -208,7 +232,8 @@ proc unindex(arena: var Arena, off, slot, removed: uint32) =
 # these bodies: templates read the properties of small objects through
 # objGet, and a Node copied to memory, an extra call or a block that also
 # appears in another proc (which the C compiler may then turn into a shared
-# call) costs every one of those reads.
+# call) costs every one of those reads. On arm64 with clang the outliner
+# that does this is off for this module (see the top of the file).
 
 proc indexedGet(arena: Arena, id: NodeId, off, entryOffset: uint32,
                 key: string): NodeId {.noinline.} =
@@ -247,37 +272,20 @@ proc indexAppended(arena: var Arena, id: NodeId, h, slot: uint32) {.noinline.} =
     arena.keyIndex[node.indexOffset + 1 + 2 * slot] = h
     arena.keyIndex[node.indexOffset + 2 + 2 * slot] = node.entryCount
 
-proc objSet*(arena: var Arena, id: NodeId, key: string, val: NodeId) =
-  ## Set a key-value pair. Overwrites if key exists, appends if not.
-  var node = arena.nodes[uint32(id)]
-  node.expectKind(nkObject)
-  var i = NotFound
-  var h, slot: uint32
-  if unlikely(node.indexOffset != 0):
-    let p = arena.probe(node.indexOffset, node.entryOffset, key)
-    (i, h, slot) = (p.entry, p.hash, p.slot)
-  else:
-    for j in 0'u32 ..< node.entryCount:
-      if keysMatch(arena, arena.entries[node.entryOffset + j], key):
-        i = j
-        break
+proc emptySlot(arena: Arena, off: uint32, key: openArray[char]): Probe {.noinline.} =
+  ## The hash of a key that is not in the index at `off`, and the slot
+  ## `probe` would report for it: the first empty one from its home slot.
+  let h = keyHash(key)
+  let mask = arena.keyIndex[off]
+  var s = h and mask
+  while arena.keyIndex[off + 2 + 2 * s] != 0:
+    s = (s + 1) and mask
+  Probe(hash: h, slot: s, entry: NotFound)
 
-  if i != NotFound:
-    # Rebinding an existing edge.
-    arena.recordAccess(akWrite, id, i)
-    # Chain origins if both old and new values have different origins
-    let prevOrigin = arena.getNodeOrigin(arena.entries[node.entryOffset + i].valueNode)
-    let newOrigin = arena.getNodeOrigin(val)
-    if newOrigin != InvalidOriginId and prevOrigin != InvalidOriginId and newOrigin != prevOrigin:
-      let orig = arena.getOrigin(newOrigin)
-      let chained = arena.registerOrigin(orig.format, orig.sourceId, orig.offset,
-                                         previous = prevOrigin)
-      arena.setNodeOrigin(val, chained)
-    arena.entries[node.entryOffset + i].valueNode = val
-    return
-
-  # Key not found — append. The written edge is the slot the new entry
-  # lands in.
+template appendEntry(arena, id, node, key, val, h, slot: untyped) =
+  ## Append `key` to the object `id`, whose record `node` holds and which has
+  ## no such key yet; `h` and `slot` are where the key goes in its index, if
+  ## it has one. The written edge is the slot the new entry lands in.
   arena.recordAccess(akWrite, id, node.entryCount)
   if node.entryCount < node.entryCap:
     let (keyOff, keyLen, _) = arena.allocString(key)
@@ -307,6 +315,85 @@ proc objSet*(arena: var Arena, id: NodeId, key: string, val: NodeId) =
   elif unlikely(node.entryCount > uint32(KeyIndexThreshold)):
     # Wide enough now to be worth an index.
     arena.indexObject(id)
+
+template objSetBody(arena, id, key, val: untyped) =
+  ## The body of both objSet overloads, so that each is compiled for its
+  ## own key type and the `string` one stays the code it always was.
+  var node = arena.nodes[uint32(id)]
+  node.expectKind(nkObject)
+  var i = NotFound
+  var h, slot: uint32
+  if unlikely(node.indexOffset != 0):
+    let p = arena.probe(node.indexOffset, node.entryOffset, key)
+    (i, h, slot) = (p.entry, p.hash, p.slot)
+  else:
+    for j in 0'u32 ..< node.entryCount:
+      if keysMatch(arena, arena.entries[node.entryOffset + j], key):
+        i = j
+        break
+
+  if i != NotFound:
+    # Rebinding an existing edge.
+    arena.recordAccess(akWrite, id, i)
+    # Chain origins if both old and new values have different origins
+    let prevOrigin = arena.getNodeOrigin(arena.entries[node.entryOffset + i].valueNode)
+    let newOrigin = arena.getNodeOrigin(val)
+    if newOrigin != InvalidOriginId and prevOrigin != InvalidOriginId and newOrigin != prevOrigin:
+      let orig = arena.getOrigin(newOrigin)
+      let chained = arena.registerOrigin(orig.format, orig.sourceId, orig.offset,
+                                         previous = prevOrigin)
+      arena.setNodeOrigin(val, chained)
+    arena.entries[node.entryOffset + i].valueNode = val
+    return
+
+  # Key not found — append.
+  appendEntry(arena, id, node, key, val, h, slot)
+
+proc objSet*(arena: var Arena, id: NodeId, key: string, val: NodeId) =
+  ## Set a key-value pair. Overwrites if key exists, appends if not.
+  objSetBody(arena, id, key, val)
+
+proc objSet*(arena: var Arena, id: NodeId, key: openArray[char], val: NodeId) =
+  ## `objSet` with the key given as bytes, so a slice of a buffer, such as
+  ## another arena's string heap, is copied straight into this arena's
+  ## without a `string` to hold it. Writes the entries, index, origins and
+  ## records the `string` overload writes for the same key.
+  ##
+  ## `key` may lie in this arena's own string heap (a slice of another key
+  ## or string in it): `allocString` copies such bytes out before the heap
+  ## grows, so there is no precondition on the caller.
+  objSetBody(arena, id, key, val)
+
+proc hasKeyUnrecorded(arena: Arena, node: Node, key: openArray[char]): bool =
+  ## Whether the object holds `key`, recording nothing.
+  if node.indexOffset != 0:
+    return arena.probe(node.indexOffset, node.entryOffset, key).entry != NotFound
+  for j in 0'u32 ..< node.entryCount:
+    if keysMatch(arena, arena.entries[node.entryOffset + j], key):
+      return true
+  false
+
+proc objSetNew*(arena: var Arena, id: NodeId, key: openArray[char], val: NodeId) =
+  ## Append the pair `key`, `val` to an object that is known not to hold
+  ## `key` yet, without searching for it. For such a key the result is
+  ## exactly `objSet`'s: the same `(akWrite, id, entryCount)` record, the
+  ## same growth of the entry block, and the key index built or updated the
+  ## same way once the object is wider than KeyIndexThreshold.
+  ##
+  ## Precondition: `key` is not in the object. Breaking it leaves the object
+  ## with the key twice, which no other proc expects; builds without
+  ## `-d:release` or `-d:danger` check it and raise AssertionDefect. `key`
+  ## may lie in this arena's own string heap, as for `objSet`.
+  var node = arena.nodes[uint32(id)]
+  node.expectKind(nkObject)
+  when compileOption("assertions") and not defined(release) and not defined(danger):
+    doAssert not arena.hasKeyUnrecorded(node, key),
+      "objSetNew: the object already holds the key"
+  var h, slot: uint32
+  if unlikely(node.indexOffset != 0):
+    let p = arena.emptySlot(node.indexOffset, key)
+    (h, slot) = (p.hash, p.slot)
+  appendEntry(arena, id, node, key, val, h, slot)
 
 proc objDelete*(arena: var Arena, id: NodeId, key: string): bool =
   ## Remove a key, keeping the order of the rest. Returns false, and records

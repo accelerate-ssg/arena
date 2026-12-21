@@ -52,10 +52,21 @@ proc sameKeys*(a: Arena, aObj: NodeId, b: Arena, bObj: NodeId): bool =
       return false
   true
 
+template heapChars(arena: Arena, offset, length: uint32): untyped =
+  ## The bytes of a string or key in the heap of `arena`, as chars, without
+  ## copying them out. Valid until that heap next grows, so only for reading
+  ## from another arena than the one written to.
+  cast[ptr UncheckedArray[char]](unsafeAddr arena.strings[offset]).toOpenArray(
+    0, int(length) - 1)
+
 proc copyNode(dst: var Arena, src: Arena, id: NodeId): NodeId =
   ## The shape and order of `fromJson`: a container is created first, then
   ## each child is copied and attached in turn, so the copy writes the same
   ## nodes and records as building the tree by hand.
+  ##
+  ## String values and keys go from the heap of `src` straight into that of
+  ## `dst`. The keys of an object are distinct, so they are appended with
+  ## `objSetNew`, which records and indexes what `objSet` would.
   if id == InvalidNodeId:
     # An unset slot in a container stays unset.
     return InvalidNodeId
@@ -70,7 +81,7 @@ proc copyNode(dst: var Arena, src: Arena, id: NodeId): NodeId =
   of nkFloat:
     dst.newFloat(n.floatVal)
   of nkString:
-    dst.newStr(src.readString(n.strOffset, n.strLen))
+    dst.newStr(src.heapChars(n.strOffset, n.strLen))
   of nkArray:
     let arr = dst.newArr(initialCap = int(n.childLen))
     for i in 0'u32 ..< n.childLen:
@@ -82,7 +93,7 @@ proc copyNode(dst: var Arena, src: Arena, id: NodeId): NodeId =
     for i in 0'u32 ..< n.entryCount:
       let entry = src.entries[n.entryOffset + i]
       let child = dst.copyNode(src, entry.valueNode)
-      dst.objSet(obj, src.readString(entry.keyOffset, entry.keyLen), child)
+      dst.objSetNew(obj, src.heapChars(entry.keyOffset, entry.keyLen), child)
     obj
 
 proc copySubtree*(dst: var Arena, src: Arena, id: NodeId): NodeId =

@@ -3,6 +3,7 @@
 ## Array children are stored in a contiguous buffer of NodeId values.
 
 import types
+import compat
 import origins
 import tracking
 
@@ -10,9 +11,12 @@ proc newArr*(arena: var Arena, initialCap: int = 4): NodeId =
   ## Create a new empty array node.
   let offset = uint32(arena.children.len)
   let cap = uint32(initialCap)
-  # Reserve capacity slots
-  for i in 0 ..< initialCap:
-    arena.children.add(InvalidNodeId)
+  # Reserve capacity slots, in one step.
+  if initialCap > 0:
+    arena.children.growUninit(arena.children.len + initialCap)
+    let slots = cast[ptr UncheckedArray[NodeId]](addr arena.children[offset])
+    for i in 0 ..< initialCap:
+      slots[i] = InvalidNodeId
   result = NodeId(uint32(arena.nodes.len))
   arena.nodes.add(Node(kind: nkArray, childOffset: offset, childLen: 0, childCap: cap))
   if arena.originStack.len > 0:
@@ -63,17 +67,18 @@ proc arrPush*(arena: var Arena, id: NodeId, val: NodeId) =
     node.childLen += 1
     arena.nodes[uint32(id)] = node
   else:
-    # Must relocate — double capacity
+    # Must relocate — double capacity, growing the buffer in one step: the
+    # existing children, the new one, then empty slots.
     let newCap = max(node.childCap * 2, 4'u32)
     let newOffset = uint32(arena.children.len)
-    # Copy existing children
-    for i in 0'u32 ..< node.childLen:
-      arena.children.add(arena.children[node.childOffset + i])
-    # Add the new child
-    arena.children.add(val)
-    # Fill remaining capacity with invalid
+    arena.children.growUninit(arena.children.len + int(newCap))
+    let slots = cast[ptr UncheckedArray[NodeId]](addr arena.children[newOffset])
+    if node.childLen > 0:
+      copyMem(slots, addr arena.children[node.childOffset],
+              int(node.childLen) * sizeof(NodeId))
+    slots[node.childLen] = val
     for i in node.childLen + 1 ..< newCap:
-      arena.children.add(InvalidNodeId)
+      slots[i] = InvalidNodeId
     node.childOffset = newOffset
     node.childLen += 1
     node.childCap = newCap
