@@ -1,5 +1,5 @@
 # Package
-version       = "0.1.2"
+version       = "0.2.0"
 author        = "Jonas Andersson, Hannes Elvemyr, Claude (Anthropic)"
 description   = "Arena-allocated context store for static site generators"
 license       = "MIT"
