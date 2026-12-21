@@ -251,19 +251,27 @@ const sample = """
 }
 """
 
-proc countContainers(arena: Arena, id: NodeId, entries, children: var int) =
-  let n = arena.nodes[uint32(id)]
-  case n.kind
-  of nkArray:
-    children += int(n.childLen)
-    for i in 0'u32 ..< n.childLen:
-      countContainers(arena, arena.children[n.childOffset + i], entries, children)
-  of nkObject:
-    entries += int(n.entryCount)
-    for i in 0'u32 ..< n.entryCount:
-      countContainers(arena, arena.entries[n.entryOffset + i].valueNode, entries, children)
-  else:
-    discard
+proc buildByHand(arena: var Arena, j: JsonNode): NodeId =
+  ## What a caller writes by hand: containers sized to fit, each child built
+  ## before it is attached. The oracle for copySubtree's nodes and records.
+  case j.kind
+  of JNull: arena.newNull()
+  of JBool: arena.newBool(j.getBool())
+  of JInt: arena.newInt(j.getInt())
+  of JFloat: arena.newFloat(j.getFloat())
+  of JString: arena.newStr(j.getStr())
+  of JArray:
+    let arr = arena.newArr(initialCap = j.len)
+    for child in j:
+      let c = arena.buildByHand(child)
+      arena.arrPush(arr, c)
+    arr
+  of JObject:
+    let obj = arena.newObj(initialCap = j.len)
+    for key, val in j:
+      let v = arena.buildByHand(val)
+      arena.objSet(obj, key, v)
+    obj
 
 suite "Subtree - copySubtree":
   test "every scalar kind":
@@ -311,25 +319,41 @@ suite "Subtree - copySubtree":
     let o = copyOf(dst, src, src.newObj())
     check dst.arrLen(a) == 0
     check dst.objLen(o) == 0
-    check dst.children.len == 0
-    check dst.entries.len == 0
+    var twin = initArena()
+    discard twin.newArr(initialCap = 0)
+    discard twin.newObj(initialCap = 0)
+    check dst.children.len == twin.children.len
+    check dst.entries.len == twin.entries.len
 
   test "containers get the capacity they need":
     var src = initArena()
     let root = src.fromJson(parseJson(sample))
-    var wide = src.newObj()
+    # Grown one key at a time, so src holds more capacity than it uses.
+    var wide = src.newObj(initialCap = 1)
     for i in 0 ..< 100:
       src.objSet(wide, "k" & $i, src.newInt(i))
     src.objSet(root, "wide", wide)
-    var entries, children: int
-    countContainers(src, root, entries, children)
     var dst = initArena()
-    let e0 = dst.entries.len
-    let c0 = dst.children.len
     let copy = dst.copySubtree(src, root)
-    check dst.entries.len - e0 == entries
-    check dst.children.len - c0 == children
+    var twin = initArena()
+    discard twin.buildByHand(src.toJson(root))
+    check dst.entries.len == twin.entries.len
+    check dst.children.len == twin.children.len
+    check dst.entries.len < src.entries.len
     check dst.toJson(copy) == src.toJson(root)
+
+  test "an unset slot stays unset":
+    var src = initArena()
+    let arr = src.newArr()
+    let one = src.newInt(1)
+    src.arrPush(arr, one)
+    src.arrPush(arr, InvalidNodeId)
+    var dst = initArena()
+    let copy = dst.copySubtree(src, arr)
+    check dst.arrLen(copy) == 2
+    check dst.getInt(dst.arrGet(copy, 0)) == 1
+    check dst.arrGet(copy, 1) == InvalidNodeId
+    check dst.nodeCount == 2
 
   test "a wide object with a few thousand keys":
     var src = initArena()
@@ -339,7 +363,9 @@ suite "Subtree - copySubtree":
     var dst = initArena()
     let copy = dst.copySubtree(src, obj)
     check dst.objLen(copy) == 3000
-    check dst.entries.len == 3000
+    var twin = initArena()
+    discard twin.buildByHand(src.toJson(obj))
+    check dst.entries.len == twin.entries.len
     check sameKeys(src, obj, dst, copy)
     for i in 0 ..< 3000:
       check dst.keyEquals(copy, i, "key-" & $i)
@@ -415,7 +441,7 @@ suite "Subtree - copySubtree":
 
     var twin = prepare()
     twin.pushConsumer(9)
-    let built = twin.fromJson(tree)
+    let built = twin.buildByHand(tree)
     twin.popConsumer()
 
     check copy == built
