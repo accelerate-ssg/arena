@@ -31,10 +31,11 @@ import std/[json, sets]
 import arena_context_store
 
 var arena = initArena()
-arena.registerJsonLoader()
 
-# Load a file; every node it creates remembers where it came from.
-let page = arena.load("content/about.json", """{"title": "About", "tags": ["a", "b"]}""")
+# Load a file under its origin; every node it creates remembers where it came from.
+arena.pushOrigin(arena.registerOrigin(sfJson, "content/about.json"))
+let page = arena.loadJson("""{"title": "About", "tags": ["a", "b"]}""")
+arena.popOrigin()
 echo arena.getStr(arena[page, "title"])      # About
 echo arena.len(arena[page, "tags"])          # 2
 echo arena.getSourcePath(arena.getOrigin(arena.getNodeOrigin(page)).sourceId)
@@ -71,11 +72,11 @@ All are re-exported by `import arena_context_store`.
 | `origins` | sources, origins, `pushOrigin`, `originHistory`, `nodesFrom` |
 | `tracking` | consumers and access records: `pushConsumer`, `readSet`, `clearTracking` |
 | `invalidation` | `invalidatedBy`: consumers affected by writes |
-| `loader`, `loader_json` | loader registry by extension or format, JSON loader, `toJson`, `fromJson` |
+| `loader_json` | `loadJson` from JSON text, `toJson`, `fromJson` |
 | `serialize` | `saveArena`, `loadArena` |
 | `subtree` | `copySubtree` between arenas, key comparison |
 
-[plan.md](plan.md) has the full design and [CHANGELOG.md](CHANGELOG.md) has what changed.
+[CHANGELOG.md](CHANGELOG.md) has what changed.
 
 ## Development
 

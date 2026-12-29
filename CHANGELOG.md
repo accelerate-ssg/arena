@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- **Breaking:** the loader registry. `registerLoader`, `load`, `loadFormat`,
+  `jsonLoader`, `registerJsonLoader`, the types `LoadProc` and `LoaderEntry`,
+  the field `Arena.loaders` and the module `arena_context_store/loader` are
+  gone. Load JSON with `loadJson`, pushing an origin around it with
+  `registerOrigin` and `pushOrigin`/`popOrigin` to tag the nodes. The saved
+  layout of `saveArena` does not change: the registry was never saved.
+- **Breaking:** `reserve(arena, ...)` and `resetArena(arena)`, added in 0.2.0.
+- `plan.md`, the original design document. The README replaces it.
+
 ## [0.2.0] - 2026-12-21
 
 ### Changed
