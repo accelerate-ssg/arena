@@ -6,7 +6,7 @@ import arena_context_store/arrays
 import arena_context_store/objects
 import arena_context_store/origins
 import arena_context_store/tracking
-import arena_context_store/loader
+import loader_registry
 import arena_context_store/loader_json
 
 proc sameTree(a: Arena, x: NodeId, b: Arena, y: NodeId): bool =
@@ -308,20 +308,22 @@ suite "loadJson - Origins and Records":
 
   test "jsonLoader pops its origin when parsing raises":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     let outer = arena.registerOrigin(sfLiteral, "outer")
     arena.pushOrigin(outer)
     expect JsonParsingError:
-      discard arena.load("broken.json", """{"a": [1, 2""")
+      discard registry.load(arena, "broken.json", """{"a": [1, 2""")
     check arena.currentOrigin() == outer
     arena.popOrigin()
     check arena.currentOrigin() == InvalidOriginId
 
   test "jsonLoader builds the tree with loadJson":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     let data = """{"x": 123456789012345678901234567890, "x": [1e400, -0.0]}"""
-    let root = arena.load("data.json", data)
+    let root = registry.load(arena, "data.json", data)
     var other = initArena()
     let j = parseJson(data)
     let want = other.fromJson(j)

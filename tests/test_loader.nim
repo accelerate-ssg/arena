@@ -5,73 +5,81 @@ import arena_context_store/origins
 import arena_context_store/api
 import arena_context_store/arrays
 import arena_context_store/objects
-import arena_context_store/loader
+import loader_registry
 import arena_context_store/loader_json
 
 suite "Loader - Registration":
   test "register a loader by format and extensions":
-    var arena = initArena()
-    arena.registerLoader("json", @[".json"], jsonLoader)
-    check arena.loaders.len == 1
-    check arena.loaders[0].format == "json"
-    check arena.loaders[0].extensions == @[".json"]
+    var registry = LoaderRegistry()
+    registry.registerLoader("json", @[".json"], jsonLoader)
+    check registry.loaders.len == 1
+    check registry.loaders[0].format == "json"
+    check registry.loaders[0].extensions == @[".json"]
 
   test "register multiple loaders":
-    var arena = initArena()
-    arena.registerLoader("json", @[".json"], jsonLoader)
-    arena.registerLoader("json5", @[".json5"], jsonLoader)
-    check arena.loaders.len == 2
+    var registry = LoaderRegistry()
+    registry.registerLoader("json", @[".json"], jsonLoader)
+    registry.registerLoader("json5", @[".json5"], jsonLoader)
+    check registry.loaders.len == 2
 
   test "registerJsonLoader registers .json extension":
     var arena = initArena()
-    arena.registerJsonLoader()
-    check arena.loaders.len == 1
-    check arena.loaders[0].extensions == @[".json"]
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    check registry.loaders.len == 1
+    check registry.loaders[0].extensions == @[".json"]
 
 suite "Loader - Dispatch by Extension":
   test "load dispatches to correct loader by extension":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("data/config.json", """{"title": "hello"}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "data/config.json", """{"title": "hello"}""")
     check arena.kind(root) == nkObject
     check arena.getStr(arena[root, "title"]) == "hello"
 
   test "load with nested path":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("/some/deep/path/data.json", """{"x": 1}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "/some/deep/path/data.json", """{"x": 1}""")
     check arena.getInt(arena[root, "x"]) == 1
 
   test "load unknown extension raises":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     expect(ValueError):
-      discard arena.load("data.yaml", "{}")
+      discard registry.load(arena, "data.yaml", "{}")
 
   test "extension matching is case-insensitive":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("data.JSON", """{"ok": true}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "data.JSON", """{"ok": true}""")
     check arena.getBool(arena[root, "ok"]) == true
 
 suite "Loader - Dispatch by Format":
   test "load by explicit format name":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.loadFormat("data.txt", """{"x": 42}""", "json")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.loadFormat(arena, "data.txt", """{"x": 42}""", "json")
     check arena.getInt(arena[root, "x"]) == 42
 
   test "load by unknown format raises":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     expect(ValueError):
-      discard arena.loadFormat("data.json", "{}", "yaml")
+      discard registry.loadFormat(arena, "data.json", "{}", "yaml")
 
 suite "Loader - JSON Round-Trip":
   test "simple object":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("test.json", """{"name": "Alice", "age": 30, "active": true}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "test.json", """{"name": "Alice", "age": 30, "active": true}""")
     check arena.kind(root) == nkObject
     check arena.getStr(arena[root, "name"]) == "Alice"
     check arena.getInt(arena[root, "age"]) == 30
@@ -79,8 +87,9 @@ suite "Loader - JSON Round-Trip":
 
   test "nested objects":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("test.json",
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "test.json",
       """{"site": {"title": "Blog", "author": {"name": "Bob"}}}""")
     let site = arena[root, "site"]
     check arena.getStr(arena[site, "title"]) == "Blog"
@@ -88,8 +97,9 @@ suite "Loader - JSON Round-Trip":
 
   test "array of values":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("test.json", """[1, 2, 3, "four", true, null]""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "test.json", """[1, 2, 3, "four", true, null]""")
     check arena.kind(root) == nkArray
     check arena.len(root) == 6
     check arena.getInt(arena[root, 0]) == 1
@@ -99,31 +109,35 @@ suite "Loader - JSON Round-Trip":
 
   test "empty structures":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("test.json", """{"obj": {}, "arr": [], "str": ""}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "test.json", """{"obj": {}, "arr": [], "str": ""}""")
     check arena.len(arena[root, "obj"]) == 0
     check arena.len(arena[root, "arr"]) == 0
     check arena.getStr(arena[root, "str"]) == ""
 
   test "float values":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("test.json", """{"pi": 3.14, "neg": -0.5}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "test.json", """{"pi": 3.14, "neg": -0.5}""")
     check abs(arena.getFloat(arena[root, "pi"]) - 3.14) < 0.001
     check abs(arena.getFloat(arena[root, "neg"]) - (-0.5)) < 0.001
 
   test "null value":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("test.json", """{"nothing": null}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "test.json", """{"nothing": null}""")
     check arena.isNull(arena[root, "nothing"]) == true
 
 suite "Loader - JSON toJson Round-Trip":
   test "arena to JsonNode round-trip":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     let input = """{"title": "Test", "count": 42, "items": [1, "two", true]}"""
-    let root = arena.load("test.json", input)
+    let root = registry.load(arena, "test.json", input)
     let output = arena.toJson(root)
     let expected = parseJson(input)
     check output == expected
@@ -138,16 +152,18 @@ suite "Loader - JSON toJson Round-Trip":
       "config": {"postsPerPage": 10, "version": 2.5}
     }
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("site.json", $input)
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "site.json", $input)
     let output = arena.toJson(root)
     check output == input
 
 suite "Loader - Origin Integration":
   test "all loaded nodes are tagged with correct origin":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("config.json", """{"title": "Hello", "count": 42}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "config.json", """{"title": "Hello", "count": 42}""")
     let rootOrigin = arena.getNodeOrigin(root)
     check rootOrigin != InvalidOriginId
     let origin = arena.getOrigin(rootOrigin)
@@ -159,9 +175,10 @@ suite "Loader - Origin Integration":
 
   test "two files get distinct origins":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let r1 = arena.load("a.json", """{"x": 1}""")
-    let r2 = arena.load("b.json", """{"y": 2}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let r1 = registry.load(arena, "a.json", """{"x": 1}""")
+    let r2 = registry.load(arena, "b.json", """{"y": 2}""")
     let o1 = arena.getNodeOrigin(r1)
     let o2 = arena.getNodeOrigin(r2)
     check o1 != o2
@@ -170,8 +187,9 @@ suite "Loader - Origin Integration":
 
   test "nested nodes share same origin as root":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let root = arena.load("data.json",
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let root = registry.load(arena, "data.json",
       """{"nested": {"deep": {"value": 42}}}""")
     let rootOrigin = arena.getNodeOrigin(root)
     let nested = arena[root, "nested"]
@@ -183,8 +201,9 @@ suite "Loader - Origin Integration":
 
   test "origin stack is clean after load":
     var arena = initArena()
-    arena.registerJsonLoader()
-    discard arena.load("test.json", """{"x": 1}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    discard registry.load(arena, "test.json", """{"x": 1}""")
     check arena.currentOrigin() == InvalidOriginId
 
 suite "Loader - fromJson":
