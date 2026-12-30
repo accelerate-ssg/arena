@@ -111,16 +111,6 @@ type
     settledLen*: int  ## the length of the log when it was last settled
     consumerStack*: seq[uint32]  ## push/pop consumer context
 
-  # --- Loader Registry ---
-
-  LoadProc* = proc(arena: var Arena, data: string, path: string): NodeId {.nimcall.}
-    ## A loader takes raw file content + path, returns root NodeId.
-
-  LoaderEntry* = object
-    format*: string
-    extensions*: seq[string]
-    load*: LoadProc
-
   # --- Arena ---
 
   Arena* = object
@@ -137,8 +127,6 @@ type
     origins*: seq[Origin]         ## origin records
     nodeOrigins*: seq[OriginId]   ## parallel to nodes
     originStack*: seq[OriginId]   ## push/pop context stack
-    # Loader registry
-    loaders*: seq[LoaderEntry]
     # Access tracking
     tracking*: TrackingLog
 
@@ -178,66 +166,5 @@ proc initArena*(): Arena =
     origins: @[],
     nodeOrigins: @[],
     originStack: @[],
-    loaders: @[],
     tracking: TrackingLog(),
   )
-
-proc reserveMore[T](s: var seq[T], extra: int) =
-  ## Grow the capacity of `s` to hold `extra` more elements, keeping its
-  ## length and contents. Growing the length reallocates only when the
-  ## buffer lacks room, and shrinking it back keeps the buffer, so this is
-  ## a no-op when there is room already. (`capacity` would say so up
-  ## front, but does not compile on Nim 2.0.0.)
-  if extra > 0:
-    let len = s.len
-    s.growUninit(len + extra)
-    s.setLen(len)  # shrinking keeps the buffer
-
-proc reserve*(arena: var Arena, nodes = 0, strings = 0, entries = 0,
-              children = 0) =
-  ## Make room ahead of time, so that adding this much more grows no buffer:
-  ## `nodes` nodes (and their origin slots), `strings` bytes of string heap,
-  ## `entries` object entries and `children` array slots. Each is in
-  ## addition to what the arena holds already. Changes no content and
-  ## records nothing.
-  ##
-  ## In the string heap a string or key of n bytes takes 2n + 1 bytes. An
-  ## object or array takes as many entries or slots as its capacity, and one
-  ## that outgrows it moves to a block twice as large, so the old block
-  ## counts too; containers created at their final size, as copySubtree and
-  ## loadJson create them, take exactly their size.
-  arena.nodes.reserveMore(nodes)
-  arena.nodeOrigins.reserveMore(nodes)
-  arena.strings.reserveMore(strings)
-  arena.entries.reserveMore(entries)
-  arena.children.reserveMore(children)
-
-proc resetArena*(arena: var Arena) =
-  ## Empty the arena for reuse, keeping the memory of its buffers, so that
-  ## one scratch arena can take file after file without allocating them
-  ## again. For data the arena is then a fresh `initArena()`: no nodes,
-  ## strings, entries, children, sources or origins, an empty origin stack,
-  ## the key index back to its reserved element alone, an empty string free
-  ## list.
-  ##
-  ## Kept: the loader registry, and whether tracking is on. A nil
-  ## `tracking` stays nil; a log is emptied in place, the same TrackingLog
-  ## with no access records, no cleared consumers and an empty consumer
-  ## stack. Every NodeId and OriginId handed out before is invalid after.
-  arena.nodes.setLen(0)
-  arena.strings.setLen(0)
-  arena.entries.setLen(0)
-  arena.children.setLen(0)
-  arena.keyIndex.setLen(1)
-  arena.keyIndex[0] = 0
-  arena.stringFreeList.setLen(0)
-  arena.sources.setLen(0)
-  arena.origins.setLen(0)
-  arena.nodeOrigins.setLen(0)
-  arena.originStack.setLen(0)
-  let log = arena.tracking
-  if log != nil:
-    log.accesses.setLen(0)
-    log.cleared.clear()
-    log.settledLen = 0
-    log.consumerStack.setLen(0)

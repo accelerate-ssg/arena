@@ -1,6 +1,5 @@
 ## Benchmarks of node creation: copying a subtree, loading JSON text,
-## building small objects directly, and many small trees into one scratch
-## arena.
+## building small objects directly, and many small trees.
 ##
 ## Build with:
 ##   nim c -d:release --mm:orc --hints:off --out:<outside the tree> bench/node_creation.nim
@@ -84,14 +83,6 @@ bench "copySubtree, 300k-node tree", NodesBig, "node":
   dst.tracking = nil
   sink += int64(uint32(dst.copySubtree(src, bigRoot)))
 
-when declared(reserve):
-  bench "copySubtree, 300k-node tree, reserved", NodesBig, "node":
-    var dst = initArena()
-    dst.tracking = nil
-    dst.reserve(nodes = src.nodes.len, strings = src.strings.len,
-                entries = src.entries.len, children = src.children.len)
-    sink += int64(uint32(dst.copySubtree(src, bigRoot)))
-
 bench &"loadJson, 300k-node tree ({bigJson.len div 1024} KiB)", NodesBig, "node":
   var dst = initArena()
   dst.tracking = nil
@@ -160,29 +151,12 @@ bench "3,000 x loadJson 100 nodes, fresh initArena each", SmallTrees, "tree":
     arena.tracking = nil
     sink += int64(uint32(arena.loadJson(smallJsons[t])))
 
-when declared(resetArena):
-  bench "3,000 x loadJson 100 nodes, one arena reset", SmallTrees, "tree":
-    var arena = initArena()
-    arena.tracking = nil
-    for t in 0 ..< SmallTrees:
-      arena.resetArena()
-      sink += int64(uint32(arena.loadJson(smallJsons[t])))
-
 bench "3,000 x copySubtree 100 nodes, fresh initArena each", SmallTrees, "tree":
   for t in 0 ..< SmallTrees:
     var arena = initArena()
     arena.tracking = nil
     for i in 0 ..< ObjectsSmall:
       sink += int64(uint32(arena.copySubtree(src, src.arrGet(bigRoot, i))))
-
-when declared(resetArena):
-  bench "3,000 x copySubtree 100 nodes, one arena reset", SmallTrees, "tree":
-    var arena = initArena()
-    arena.tracking = nil
-    for t in 0 ..< SmallTrees:
-      arena.resetArena()
-      for i in 0 ..< ObjectsSmall:
-        sink += int64(uint32(arena.copySubtree(src, src.arrGet(bigRoot, i))))
 
 # ─── Report ──────────────────────────────────────────────────────────
 

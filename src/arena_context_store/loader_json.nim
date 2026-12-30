@@ -1,7 +1,7 @@
-## JSON loader for the arena context store.
+## JSON loading for the arena context store.
 ##
-## Parses JSON data and builds an arena tree. Uses pushOrigin/popOrigin
-## to auto-tag all created nodes with the source file origin.
+## Parses JSON data and builds an arena tree. Created nodes are tagged with
+## the current origin, if the caller pushed one.
 ##
 ## `loadJson` builds the tree straight from the `std/parsejson` tokens;
 ## `fromJson` converts a `JsonNode` tree that already exists.
@@ -13,8 +13,6 @@ import tracking
 import nodes
 import arrays
 import objects
-import origins
-import loader
 
 proc fromJson*(arena: var Arena, j: JsonNode): NodeId =
   ## Recursively convert a JsonNode tree into arena nodes. Nodes are
@@ -186,21 +184,6 @@ proc loadJson*(arena: var Arena, data: string): NodeId =
     eat(p, tkEof)
   finally:
     p.close()
-
-proc jsonLoader*(arena: var Arena, data: string, path: string): NodeId =
-  ## Parse JSON string and load into arena with origin tracking. Input that
-  ## does not parse raises JsonParsingError; the nodes built before the error
-  ## stay in the arena, unreachable but tagged with this file's origin.
-  let oid = arena.registerOrigin(sfJson, path)
-  arena.pushOrigin(oid)
-  try:
-    result = arena.loadJson(data)
-  finally:
-    arena.popOrigin()
-
-proc registerJsonLoader*(arena: var Arena) =
-  ## Register the JSON loader for .json files.
-  arena.registerLoader("json", @[".json"], jsonLoader)
 
 proc toJson*(arena: Arena, id: NodeId): JsonNode =
   ## Convert an arena node tree back to a JsonNode.

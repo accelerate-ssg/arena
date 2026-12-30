@@ -6,7 +6,7 @@ import arena_context_store/objects
 import arena_context_store/origins
 import arena_context_store/tracking
 import arena_context_store/api
-import arena_context_store/loader
+import loader_registry
 import arena_context_store/loader_json
 
 # Helper: convert a JsonNode tree into arena nodes
@@ -313,9 +313,10 @@ suite "Integration - Stress Tests":
 suite "Integration - Loader + Origin":
   test "load JSON via loader and verify origin chain on overwrite":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let base = arena.load("base.json", """{"title": "Base Title", "count": 1}""")
-    let over = arena.load("override.json", """{"title": "Override Title"}""")
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let base = registry.load(arena, "base.json", """{"title": "Base Title", "count": 1}""")
+    let over = registry.load(arena, "override.json", """{"title": "Override Title"}""")
     # Overwrite title from base with value from override
     let overTitle = arena[over, "title"]
     arena.set(base, "title", overTitle)
@@ -327,10 +328,11 @@ suite "Integration - Loader + Origin":
 
   test "load multiple files and merge into single context":
     var arena = initArena()
-    arena.registerJsonLoader()
-    let siteData = arena.load("site.json",
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
+    let siteData = registry.load(arena, "site.json",
       """{"title": "My Site", "url": "https://example.com"}""")
-    let pageData = arena.load("page.json",
+    let pageData = registry.load(arena, "page.json",
       """{"title": "Hello World", "draft": false}""")
     # Build a merged context
     let ctx = arena.newObj()
@@ -348,21 +350,23 @@ suite "Integration - Loader + Origin":
 
   test "loader round-trip via toJson":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     let input = %*{
       "site": {"title": "Blog", "nav": [{"label": "Home"}, {"label": "About"}]},
       "page": {"title": "Post", "tags": ["nim", "web"]}
     }
-    let root = arena.load("data.json", $input)
+    let root = registry.load(arena, "data.json", $input)
     let output = arena.toJson(root)
     check output == input
 
 suite "Integration - Tracking + Loader":
   test "loader writes are tracked under a consumer":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     arena.pushConsumer(1)
-    let root = arena.load("test.json", """{"x": 1, "y": 2}""")
+    let root = registry.load(arena, "test.json", """{"x": 1, "y": 2}""")
     arena.popConsumer()
     let writes = arena.writeSet(1)
     check root in writes
@@ -370,10 +374,11 @@ suite "Integration - Tracking + Loader":
 
   test "script reads are tracked independently from loader writes":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     # Load data as consumer 1 (loader)
     arena.pushConsumer(1)
-    let root = arena.load("data.json", """{"title": "Hello", "count": 42}""")
+    let root = registry.load(arena, "data.json", """{"title": "Hello", "count": 42}""")
     arena.popConsumer()
     # Read data as consumer 2 (script)
     arena.pushConsumer(2)
@@ -389,10 +394,11 @@ suite "Integration - Tracking + Loader":
 
   test "full pipeline: load, read, write, verify tracking":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     # Step 1: Load base data
     arena.pushConsumer(10)  # loader consumer
-    let ctx = arena.load("config.json", """{"theme": "light", "lang": "en"}""")
+    let ctx = registry.load(arena, "config.json", """{"theme": "light", "lang": "en"}""")
     arena.popConsumer()
     # Step 2: Script reads and produces output
     arena.pushConsumer(20)  # script consumer

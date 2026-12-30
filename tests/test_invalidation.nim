@@ -6,7 +6,7 @@ import arena_context_store/objects
 import arena_context_store/api
 import arena_context_store/tracking
 import arena_context_store/invalidation
-import arena_context_store/loader
+import loader_registry
 import arena_context_store/loader_json
 
 const
@@ -222,13 +222,14 @@ suite "Invalidation - Path Transitivity":
 suite "Invalidation - Dev Server Flow":
   test "reloading one file invalidates only its readers":
     var arena = initArena()
-    arena.registerJsonLoader()
+    var registry = LoaderRegistry()
+    registry.registerJsonLoader()
     let root = arena.newObj()
 
     # Initial load of two content files under the loader consumer.
     arena.pushConsumer(Loader)
-    arena.objSet(root, "site", arena.load("site.json", """{"title": "My Site"}"""))
-    arena.objSet(root, "blog", arena.load("blog.json", """{"posts": ["first", "second"]}"""))
+    arena.objSet(root, "site", registry.load(arena, "site.json", """{"title": "My Site"}"""))
+    arena.objSet(root, "blog", registry.load(arena, "blog.json", """{"posts": ["first", "second"]}"""))
     arena.popConsumer()
 
     # PageA renders from site.json data, PageB from blog.json data.
@@ -244,7 +245,7 @@ suite "Invalidation - Dev Server Flow":
     # site.json changes on disk: clear the loader's records and reload.
     arena.clearTracking(Loader)
     arena.pushConsumer(Loader)
-    arena.objSet(root, "site", arena.load("site.json", """{"title": "Renamed"}"""))
+    arena.objSet(root, "site", registry.load(arena, "site.json", """{"title": "Renamed"}"""))
     arena.popConsumer()
 
     let stale = arena.invalidatedBy(Loader)

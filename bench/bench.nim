@@ -448,9 +448,9 @@ heading "JSON load (1000-post site as text)"
 block:
   let text = $doc1k
 
-  bench "jsonLoader, text to arena", 1:
+  bench "loadJson, text to arena", 1:
     var arena = initArena()
-    sink += int64(arena.jsonLoader(text, "bench.json"))
+    sink += int64(arena.loadJson(text))
 
   bench "parseJson alone (baseline)", 1:
     sink += parseJson(text).len

@@ -7,7 +7,6 @@ import arena_context_store/api
 import arena_context_store/origins
 import arena_context_store/tracking
 import arena_context_store/invalidation
-import arena_context_store/loader
 import arena_context_store/loader_json
 import arena_context_store/serialize
 
