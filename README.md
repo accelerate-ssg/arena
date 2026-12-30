@@ -58,6 +58,49 @@ echo arena.invalidatedBy(2'u32)              # {1}
 echo arena.toJson(site)
 ```
 
+### Visiting values while loading JSON
+
+`loadJson(arena, data, visitor)` builds the same tree, with the same node ids,
+and tells the visitor about each value as the text is parsed, so a caller can
+test values on their path or text without walking the tree again. The visitor
+is any type with these four procs, resolved at compile time:
+
+```nim
+type DraftFinder = object
+  path: string
+  marks: seq[int]
+  drafts: seq[NodeId]
+
+proc enterKey(v: var DraftFinder, key: openArray[char]) =
+  v.marks.add(v.path.len)
+  v.path.add('.')
+  for c in key: v.path.add(c)
+
+proc enterIndex(v: var DraftFinder, index: int) =
+  v.marks.add(v.path.len)
+  v.path.add("[" & $index & "]")
+
+proc leave(v: var DraftFinder) =
+  v.path.setLen(v.marks.pop())
+
+proc scalar(v: var DraftFinder, arena: var Arena, node: NodeId) =
+  if v.path.endsWith(".status") and arena.kind(node) == nkString and
+      arena.getStr(node) == "draft":
+    v.drafts.add(node)
+
+var finder: DraftFinder
+let posts = arena.loadJson("""[{"status": "draft"}, {"status": "live"}]""", finder)
+```
+
+`enterKey` and `enterIndex` come before a value is parsed, `leave` once it is
+complete, and `scalar` right after a scalar node is created (a top-level scalar
+gets `scalar` alone). Values arrive in document order: both values of a
+repeated key are visited, though only the last is kept. A number too big for its
+type is visited as the string node it becomes. On a parse error the visitor has
+already seen the events before it, so buffer what you collect if you need all or
+nothing. The plain `loadJson` uses a visitor whose procs are empty, and costs
+what it did.
+
 ## Modules
 
 All are re-exported by `import arena_context_store`.
@@ -72,7 +115,7 @@ All are re-exported by `import arena_context_store`.
 | `origins` | sources, origins, `pushOrigin`, `originHistory`, `nodesFrom` |
 | `tracking` | consumers and access records: `pushConsumer`, `readSet`, `clearTracking` |
 | `invalidation` | `invalidatedBy`: consumers affected by writes |
-| `loader_json` | `loadJson` from JSON text, `toJson`, `fromJson` |
+| `loader_json` | `loadJson` from JSON text, with or without a visitor, `toJson`, `fromJson` |
 | `serialize` | `saveArena`, `loadArena` |
 | `subtree` | `copySubtree` between arenas, key comparison |
 

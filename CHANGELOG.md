@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `loadJson(arena, data, visitor)`: builds the same tree as `loadJson(arena,
+  data)` and calls the visitor's `enterKey`, `enterIndex`, `leave` and `scalar`
+  for each value while the text is parsed, in document order. The procs are
+  resolved at compile time; the plain `loadJson` passes empty ones and is as
+  fast as before.
+
 ### Removed
 
 - **Breaking:** the loader registry. `registerLoader`, `load`, `loadFormat`,
