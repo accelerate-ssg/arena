@@ -87,6 +87,9 @@ proc arrPush*(arena: var Arena, id: NodeId, val: NodeId) =
 proc arrSet*(arena: var Arena, id: NodeId, index: int, val: NodeId) =
   ## Rebind the child at index. Raises on out-of-bounds. Chains origins
   ## like an object rebind: the new value remembers what it replaced.
+  ## When the old and the new value both have an origin and the two differ,
+  ## the new value gets a chained origin whose `replaced` is the old node
+  ## (see `replacedNode`); otherwise nothing is recorded.
   let node = arena.nodes[uint32(id)]
   node.expectKind(nkArray)
   if index < 0 or uint32(index) >= node.childLen:
@@ -100,7 +103,8 @@ proc arrSet*(arena: var Arena, id: NodeId, index: int, val: NodeId) =
      newOrigin != prevOrigin:
     let orig = arena.getOrigin(newOrigin)
     let chained = arena.registerOrigin(orig.format, orig.sourceId, orig.offset,
-                                       previous = prevOrigin)
+                                       previous = prevOrigin,
+                                       replaced = oldValueNode)
     arena.setNodeOrigin(val, chained)
 
   arena.children[node.childOffset + uint32(index)] = val

@@ -12,7 +12,13 @@ contiguous buffers that are indexed by `NodeId` (a distinct `uint32`). That give
   as whole blocks, so build state can be cached between runs.
 - **Provenance.** Every node records the origin it came from (source file, format, offset),
   and overwrites chain to the previous origin. You can ask what a node came from,
-  or which nodes a file produced.
+  or which nodes a file produced. When a rebind chains an origin (`objSet` on an
+  existing key or `arrSet`, old and new value both with an origin, the two
+  differing), the new origin also records the node it replaced: `replacedNode(id)`
+  returns it, and `valueHistory(id)` yields `id`, the node it replaced, the one
+  that replaced, and so on. Nodes are never freed, so each step still reads as it
+  was; a Markdown string replaced by its HTML stays one step back. No other write
+  records a replaced node. Neither proc records an access.
 - **Dependency tracking for incremental builds.** Push a consumer id (a page render,
   a script) and the arena records each node it reads, iterates or writes.
   `invalidatedBy` then tells you which consumers a set of writes affects.
@@ -112,7 +118,7 @@ All are re-exported by `import arena_context_store`.
 | `arrays`, `objects` | containers: `newArr`, `arrPush`, `newObj`, `objGet`, `objSet`, … |
 | `api` | idiomatic operators: `[]`, `len`, `set`, `add`, `items`, `pairs` |
 | `string_heap` | string storage with a free list |
-| `origins` | sources, origins, `pushOrigin`, `originHistory`, `nodesFrom` |
+| `origins` | sources, origins, `pushOrigin`, `originHistory`, `replacedNode`, `valueHistory`, `nodesFrom` |
 | `tracking` | consumers and access records: `pushConsumer`, `readSet`, `clearTracking` |
 | `invalidation` | `invalidatedBy`: consumers affected by writes |
 | `loader_json` | `loadJson` from JSON text, with or without a visitor, `toJson`, `fromJson` |

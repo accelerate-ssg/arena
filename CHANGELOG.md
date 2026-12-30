@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for each value while the text is parsed, in document order. The procs are
   resolved at compile time; the plain `loadJson` passes empty ones and is as
   fast as before.
+- `Origin.replaced`, `replacedNode(arena, id)` and `valueHistory(arena, id)`:
+  a rebind that chains an origin (`objSet` on an existing key, `arrSet`, when
+  old and new value both have an origin and the two differ) records the node it
+  replaced, so the earlier values of a key or index stay reachable.
+  `registerOrigin` takes it as an optional last parameter.
+
+### Changed
+
+- **Breaking:** the saved layout of `saveArena` changed (`Origin` grew a
+  field): `ArenaCacheVersion` is now 4, and arenas saved by an older version
+  are rejected by `loadArena` with `ArenaCacheError`.
 
 ### Removed
 
