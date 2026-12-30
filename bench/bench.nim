@@ -211,6 +211,28 @@ block:
     for i in 0 ..< 1_000_000:
       arena.objSet(obj, "value", slot)
 
+  block:
+    # Two values from two sources take turns at one key: every rebind
+    # chains a new origin onto the one it replaces.
+    let oa = arena.registerOrigin(sfYaml, "content/a.yaml")
+    let ob = arena.registerOrigin(sfYaml, "content/b.yaml")
+    let a = arena.newInt(2)
+    let b = arena.newInt(3)
+    arena.setNodeOrigin(a, oa)
+    arena.setNodeOrigin(b, ob)
+    arena.objSet(obj, "value", a)
+
+    bench "objSet, rebind with a differing origin", 1_000_000:
+      for i in 0 ..< 1_000_000:
+        arena.objSet(obj, "value", (if (i and 1) == 0: b else: a))
+
+    let arr = arena.newArr()
+    arena.arrPush(arr, a)
+
+    bench "arrSet, rebind with a differing origin", 1_000_000:
+      for i in 0 ..< 1_000_000:
+        arena.arrSet(arr, 0, (if (i and 1) == 0: b else: a))
+
   bench "objSet, append (fresh 16-key objects)", 160_000:
     for o in 0 ..< 10_000:
       let fresh = arena.newObj(initialCap = 4)  # forces growth at 4
