@@ -43,6 +43,16 @@ const JsonDepthLimit = 1000
   ## std/json's DepthLimit, which it does not export: the deepest container
   ## parseJson accepts is at depth 1000, counting the top level as 0.
 
+type NoVisitor = object
+  ## The visitor the plain `loadJson` passes: every event is an empty
+  ## inline proc, so the calls compile away.
+
+proc enterKey(v: var NoVisitor, key: openArray[char]) {.inline.} = discard
+proc enterIndex(v: var NoVisitor, index: int) {.inline.} = discard
+proc leave(v: var NoVisitor) {.inline.} = discard
+proc scalar(v: var NoVisitor, arena: var Arena, node: NodeId) {.inline.} =
+  discard
+
 type JsonScratch = object
   ## The values and keys of the containers still open, innermost last. Each
   ## container is created when it closes, at its exact size. The keys are
@@ -52,13 +62,16 @@ type JsonScratch = object
   keyText: string
   keyStarts: seq[int]
 
-proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
-                depth: int): NodeId =
+proc parseValue[V](arena: var Arena, p: var JsonParser, s: var JsonScratch,
+                   depth: int, v: var V): NodeId =
   ## std/json's private parseJson, token for token, building arena nodes
-  ## instead of JsonNodes, so it accepts, rejects and converts alike.
+  ## instead of JsonNodes, so it accepts, rejects and converts alike. Tells
+  ## `v` about each value as it goes; see the visitor `loadJson`.
+  mixin enterKey, enterIndex, leave, scalar
   case p.tok
   of tkString:
     result = arena.newStr(p.a)
+    scalar(v, arena, result)
     discard getTok(p)
   of tkInt:
     # An integer that does not fit an int64 becomes a string of its digits,
@@ -70,6 +83,7 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
     except ValueError:
       fits = false
     result = if fits: arena.newInt(value) else: arena.newStr(p.a)
+    scalar(v, arena, result)
     discard getTok(p)
   of tkFloat:
     var value: float
@@ -79,15 +93,19 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
     except ValueError:
       fits = false
     result = if fits: arena.newFloat(value) else: arena.newStr(p.a)
+    scalar(v, arena, result)
     discard getTok(p)
   of tkTrue:
     result = arena.newBool(true)
+    scalar(v, arena, result)
     discard getTok(p)
   of tkFalse:
     result = arena.newBool(false)
+    scalar(v, arena, result)
     discard getTok(p)
   of tkNull:
     result = arena.newNull()
+    scalar(v, arena, result)
     discard getTok(p)
   of tkCurlyLe:
     if depth > JsonDepthLimit:
@@ -104,7 +122,9 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
       s.keyText.add(p.a)
       discard getTok(p)
       eat(p, tkColon)
-      let value = arena.parseValue(p, s, depth + 1)
+      enterKey(v, s.keyText.toOpenArray(s.keyStarts[^1], s.keyText.len - 1))
+      let value = arena.parseValue(p, s, depth + 1, v)
+      leave(v)
       s.values.add(value)
       if p.tok != tkComma: break
       discard getTok(p)
@@ -148,7 +168,9 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
     discard getTok(p)
     let first = s.values.len
     while p.tok != tkBracketRi:
-      let value = arena.parseValue(p, s, depth + 1)
+      enterIndex(v, s.values.len - first)
+      let value = arena.parseValue(p, s, depth + 1, v)
+      leave(v)
       s.values.add(value)
       if p.tok != tkComma: break
       discard getTok(p)
@@ -160,6 +182,39 @@ proc parseValue(arena: var Arena, p: var JsonParser, s: var JsonScratch,
     s.values.setLen(first)
   of tkError, tkCurlyRi, tkBracketRi, tkColon, tkComma, tkEof:
     raiseParseErr(p, "{")
+
+proc loadJson*[V](arena: var Arena, data: string, visitor: var V): NodeId =
+  ## `loadJson(arena, data)`, telling `visitor` about each value while the
+  ## text is parsed; the tree and node ids are the same. `V` provides, found
+  ## at compile time where this is called:
+  ##
+  ## - `enterKey(v: var V, key: openArray[char])`, before the value of an
+  ##   object key is parsed;
+  ## - `enterIndex(v: var V, index: int)`, before an array element is parsed;
+  ## - `leave(v: var V)`, once the value entered last is complete, scalar or
+  ##   container;
+  ## - `scalar(v: var V, arena: var Arena, node: NodeId)`, right after a
+  ##   string, int, float, bool or null node is created, between its
+  ##   `enter…` and its `leave`. A top-level scalar gets `scalar` alone.
+  ##   A number that does not fit is the string node it becomes.
+  ##
+  ## Values come in document order. For a repeated key the visitor sees
+  ## each value, between its own `enterKey` and `leave`, though only the
+  ## last ends up in the tree. A container's node does not exist yet while
+  ## its children are visited: it is created when it closes.
+  ##
+  ## If the text fails to parse, the visitor has already had the events
+  ## before the error, and JsonParsingError is raised as by the plain
+  ## `loadJson`. A caller that needs all or nothing buffers what it collects.
+  var p: JsonParser
+  p.open(newStringStream(data), "input")
+  try:
+    discard getTok(p)
+    var scratch: JsonScratch
+    result = arena.parseValue(p, scratch, 0, visitor)
+    eat(p, tkEof)
+  finally:
+    p.close()
 
 proc loadJson*(arena: var Arena, data: string): NodeId =
   ## Parse JSON text into a new subtree and return its root. Nodes are
@@ -175,15 +230,8 @@ proc loadJson*(arena: var Arena, data: string): NodeId =
   ## message. The nodes created before the error stay in the arena,
   ## unreachable; a caller that needs all or nothing parses into a scratch
   ## arena first.
-  var p: JsonParser
-  p.open(newStringStream(data), "input")
-  try:
-    discard getTok(p)
-    var scratch: JsonScratch
-    result = arena.parseValue(p, scratch, 0)
-    eat(p, tkEof)
-  finally:
-    p.close()
+  var none: NoVisitor
+  arena.loadJson(data, none)
 
 proc toJson*(arena: Arena, id: NodeId): JsonNode =
   ## Convert an arena node tree back to a JsonNode.
