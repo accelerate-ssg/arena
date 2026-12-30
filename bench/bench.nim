@@ -211,6 +211,28 @@ block:
     for i in 0 ..< 1_000_000:
       arena.objSet(obj, "value", slot)
 
+  block:
+    # Two values from two sources take turns at one key: every rebind
+    # chains a new origin onto the one it replaces.
+    let oa = arena.registerOrigin(sfYaml, "content/a.yaml")
+    let ob = arena.registerOrigin(sfYaml, "content/b.yaml")
+    let a = arena.newInt(2)
+    let b = arena.newInt(3)
+    arena.setNodeOrigin(a, oa)
+    arena.setNodeOrigin(b, ob)
+    arena.objSet(obj, "value", a)
+
+    bench "objSet, rebind with a differing origin", 1_000_000:
+      for i in 0 ..< 1_000_000:
+        arena.objSet(obj, "value", (if (i and 1) == 0: b else: a))
+
+    let arr = arena.newArr()
+    arena.arrPush(arr, a)
+
+    bench "arrSet, rebind with a differing origin", 1_000_000:
+      for i in 0 ..< 1_000_000:
+        arena.arrSet(arr, 0, (if (i and 1) == 0: b else: a))
+
   bench "objSet, append (fresh 16-key objects)", 160_000:
     for o in 0 ..< 10_000:
       let fresh = arena.newObj(initialCap = 4)  # forces growth at 4
@@ -441,6 +463,30 @@ block:
 
   removeFile(path)
 
+type BenchPathVisitor = object
+  ## Keeps the current path as text and counts scalars, as a caller
+  ## testing each value on its path would.
+  path: string
+  marks: seq[int]
+  scalars: int
+
+proc enterKey(v: var BenchPathVisitor, key: openArray[char]) =
+  v.marks.add(v.path.len)
+  v.path.add('.')
+  for c in key: v.path.add(c)
+
+proc enterIndex(v: var BenchPathVisitor, index: int) =
+  v.marks.add(v.path.len)
+  v.path.add('[')
+  v.path.addInt(index)
+  v.path.add(']')
+
+proc leave(v: var BenchPathVisitor) =
+  v.path.setLen(v.marks.pop())
+
+proc scalar(v: var BenchPathVisitor, arena: var Arena, node: NodeId) =
+  inc v.scalars
+
 # ═══ JSON text to arena ══════════════════════════════════════════════
 
 heading "JSON load (1000-post site as text)"
@@ -448,9 +494,14 @@ heading "JSON load (1000-post site as text)"
 block:
   let text = $doc1k
 
-  bench "jsonLoader, text to arena", 1:
+  bench "loadJson, text to arena", 1:
     var arena = initArena()
-    sink += int64(arena.jsonLoader(text, "bench.json"))
+    sink += int64(arena.loadJson(text))
+
+  bench "loadJson with a path visitor", 1:
+    var arena = initArena()
+    var v: BenchPathVisitor
+    sink += int64(arena.loadJson(text, v)) + v.scalars
 
   bench "parseJson alone (baseline)", 1:
     sink += parseJson(text).len

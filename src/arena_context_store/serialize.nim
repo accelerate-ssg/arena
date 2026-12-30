@@ -7,9 +7,8 @@
 ## regenerable, versioned, and rejected loudly on mismatch rather than
 ## migrated.
 ##
-## Runtime-only state does not persist: the loader registry re-registers
-## at startup, and the origin/consumer stacks must be empty between
-## builds. The access log DOES persist — it is the point: a cold process
+## Runtime-only state does not persist: the origin/consumer stacks must
+## be empty between builds. The access log DOES persist — it is the point: a cold process
 ## that loads a cached arena can answer invalidation queries about the
 ## previous build.
 
@@ -17,7 +16,7 @@ import std/[streams, typetraits]
 import types
 import tracking
 
-const ArenaCacheVersion* = 3'u32
+const ArenaCacheVersion* = 4'u32
   ## Bump it when what a block means changes, including objects.keyHash,
   ## which the persisted key index depends on.
   ## 3: adds the key index of wide objects (Arena.keyIndex).

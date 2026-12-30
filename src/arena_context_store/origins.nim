@@ -32,22 +32,26 @@ proc findSource*(arena: Arena, path: string): uint32 =
 
 proc registerOrigin*(arena: var Arena, format: SourceFormat, sourceId: uint32,
                      offset: uint32 = 0,
-                     previous: OriginId = InvalidOriginId): OriginId =
-  ## Create a new origin record. Returns its OriginId.
+                     previous: OriginId = InvalidOriginId,
+                     replaced: NodeId = InvalidNodeId): OriginId =
+  ## Create a new origin record. Returns its OriginId. `replaced` is the node
+  ## whose place the value with this origin took in a rebind, if any.
   result = OriginId(uint32(arena.origins.len))
   arena.origins.add(Origin(
     format: format,
     sourceId: sourceId,
     offset: offset,
     previous: previous,
+    replaced: replaced,
   ))
 
 proc registerOrigin*(arena: var Arena, format: SourceFormat, path: string,
                      offset: uint32 = 0,
-                     previous: OriginId = InvalidOriginId): OriginId =
+                     previous: OriginId = InvalidOriginId,
+                     replaced: NodeId = InvalidNodeId): OriginId =
   ## Convenience: registers source path and creates origin in one call.
   let sourceId = arena.registerSource(path)
-  arena.registerOrigin(format, sourceId, offset, previous)
+  arena.registerOrigin(format, sourceId, offset, previous, replaced)
 
 proc getOrigin*(arena: Arena, id: OriginId): Origin =
   ## Look up an Origin record by OriginId.
@@ -111,6 +115,29 @@ proc originDepth*(arena: Arena, id: NodeId): int =
     0
   else:
     history.len - 1
+
+# --- Value history ---
+
+proc replacedNode*(arena: Arena, id: NodeId): NodeId =
+  ## The node that `id` took the place of when it was bound over it, read
+  ## from the origin of `id`, or InvalidNodeId. Only a rebind that chains an
+  ## origin records one: `objSet` on an existing key or `arrSet`, when the
+  ## old and the new value both have an origin and the two differ.
+  ## Records no access.
+  let oid = arena.getNodeOrigin(id)
+  if oid == InvalidOriginId:
+    InvalidNodeId
+  else:
+    arena.getOrigin(oid).replaced
+
+iterator valueHistory*(arena: Arena, id: NodeId): NodeId =
+  ## `id`, then the node it replaced, then the node that one replaced, and
+  ## so on. Nodes are never freed, so each still reads as it was.
+  ## Records no access.
+  var current = id
+  while current != InvalidNodeId:
+    yield current
+    current = arena.replacedNode(current)
 
 # --- Source attribution ---
 

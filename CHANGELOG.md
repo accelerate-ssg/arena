@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-30
+
+### Added
+
+- `loadJson(arena, data, visitor)`: builds the same tree as `loadJson(arena,
+  data)` and calls the visitor's `enterKey`, `enterIndex`, `leave` and `scalar`
+  for each value while the text is parsed, in document order. The procs are
+  resolved at compile time; the plain `loadJson` passes empty ones and is as
+  fast as before.
+- `Origin.replaced`, `replacedNode(arena, id)` and `valueHistory(arena, id)`:
+  a rebind that chains an origin (`objSet` on an existing key, `arrSet`, when
+  old and new value both have an origin and the two differ) records the node it
+  replaced, so the earlier values of a key or index stay reachable.
+  `registerOrigin` takes it as an optional last parameter.
+
+### Changed
+
+- **Breaking:** the saved layout of `saveArena` changed (`Origin` grew a
+  field): `ArenaCacheVersion` is now 4, and arenas saved by an older version
+  are rejected by `loadArena` with `ArenaCacheError`.
+
+### Removed
+
+- **Breaking:** the loader registry. `registerLoader`, `load`, `loadFormat`,
+  `jsonLoader`, `registerJsonLoader`, the types `LoadProc` and `LoaderEntry`,
+  the field `Arena.loaders` and the module `arena_context_store/loader` are
+  gone. Load JSON with `loadJson`, pushing an origin around it with
+  `registerOrigin` and `pushOrigin`/`popOrigin` to tag the nodes. The saved
+  layout of `saveArena` does not change: the registry was never saved.
+- **Breaking:** `reserve(arena, ...)` and `resetArena(arena)`, added in 0.2.0.
+- `plan.md`, the original design document. The README replaces it.
+
 ## [0.2.0] - 2026-12-21
 
 ### Changed

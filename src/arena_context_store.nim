@@ -4,8 +4,8 @@
 ## between processing stages in a static site generator.
 
 import arena_context_store/[types, string_heap, nodes, arrays, objects, api,
-                            origins, tracking, invalidation, loader, loader_json, serialize,
+                            origins, tracking, invalidation, loader_json, serialize,
                             subtree]
 
 export types, string_heap, nodes, arrays, objects, api,
-       origins, tracking, invalidation, loader, loader_json, serialize, subtree
+       origins, tracking, invalidation, loader_json, serialize, subtree

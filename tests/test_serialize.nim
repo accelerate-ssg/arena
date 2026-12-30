@@ -7,7 +7,6 @@ import arena_context_store/api
 import arena_context_store/origins
 import arena_context_store/tracking
 import arena_context_store/invalidation
-import arena_context_store/loader
 import arena_context_store/loader_json
 import arena_context_store/serialize
 
@@ -116,8 +115,8 @@ suite "Serialize - Round trip":
       discard loadArena(s)
 
 suite "Serialize - Key index":
-  test "the cache version is 3":
-    check ArenaCacheVersion == 3'u32
+  test "the cache version is 4":
+    check ArenaCacheVersion == 4'u32
 
   test "a version 2 stream is rejected":
     var s = newStringStream()

@@ -341,7 +341,8 @@ template objSetBody(arena, id, key, val: untyped) =
     if newOrigin != InvalidOriginId and prevOrigin != InvalidOriginId and newOrigin != prevOrigin:
       let orig = arena.getOrigin(newOrigin)
       let chained = arena.registerOrigin(orig.format, orig.sourceId, orig.offset,
-                                         previous = prevOrigin)
+                                         previous = prevOrigin,
+                                         replaced = arena.entries[node.entryOffset + i].valueNode)
       arena.setNodeOrigin(val, chained)
     arena.entries[node.entryOffset + i].valueNode = val
     return
@@ -351,6 +352,9 @@ template objSetBody(arena, id, key, val: untyped) =
 
 proc objSet*(arena: var Arena, id: NodeId, key: string, val: NodeId) =
   ## Set a key-value pair. Overwrites if key exists, appends if not.
+  ## Rebinding a key whose old and new value both have an origin, the two
+  ## differing, gives the new value a chained origin whose `replaced` is the
+  ## old node (see `replacedNode`); otherwise nothing is recorded.
   objSetBody(arena, id, key, val)
 
 proc objSet*(arena: var Arena, id: NodeId, key: openArray[char], val: NodeId) =
