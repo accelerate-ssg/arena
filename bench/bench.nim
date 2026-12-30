@@ -441,6 +441,30 @@ block:
 
   removeFile(path)
 
+type BenchPathVisitor = object
+  ## Keeps the current path as text and counts scalars, as a caller
+  ## testing each value on its path would.
+  path: string
+  marks: seq[int]
+  scalars: int
+
+proc enterKey(v: var BenchPathVisitor, key: openArray[char]) =
+  v.marks.add(v.path.len)
+  v.path.add('.')
+  for c in key: v.path.add(c)
+
+proc enterIndex(v: var BenchPathVisitor, index: int) =
+  v.marks.add(v.path.len)
+  v.path.add('[')
+  v.path.addInt(index)
+  v.path.add(']')
+
+proc leave(v: var BenchPathVisitor) =
+  v.path.setLen(v.marks.pop())
+
+proc scalar(v: var BenchPathVisitor, arena: var Arena, node: NodeId) =
+  inc v.scalars
+
 # ═══ JSON text to arena ══════════════════════════════════════════════
 
 heading "JSON load (1000-post site as text)"
@@ -451,6 +475,11 @@ block:
   bench "loadJson, text to arena", 1:
     var arena = initArena()
     sink += int64(arena.loadJson(text))
+
+  bench "loadJson with a path visitor", 1:
+    var arena = initArena()
+    var v: BenchPathVisitor
+    sink += int64(arena.loadJson(text, v)) + v.scalars
 
   bench "parseJson alone (baseline)", 1:
     sink += parseJson(text).len
