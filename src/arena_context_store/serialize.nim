@@ -16,7 +16,7 @@ import std/[streams, typetraits]
 import types
 import tracking
 
-const ArenaCacheVersion* = 3'u32
+const ArenaCacheVersion* = 4'u32
   ## Bump it when what a block means changes, including objects.keyHash,
   ## which the persisted key index depends on.
   ## 3: adds the key index of wide objects (Arena.keyIndex).

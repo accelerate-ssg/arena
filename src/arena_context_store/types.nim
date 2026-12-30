@@ -71,6 +71,8 @@ type
     sourceId*: uint32     ## index into Arena.sources (interned path)
     offset*: uint32       ## byte offset in source (0 = unknown)
     previous*: OriginId   ## linked list — previous origin, InvalidOriginId = none
+    replaced*: NodeId     ## node whose place the value with this origin took
+                          ## in a rebind, InvalidNodeId = none
 
   # --- Access Tracking ---
 
